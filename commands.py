@@ -1051,7 +1051,7 @@ class GameCommands(commands.Cog):
         if not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message(
                 "You must be an **Administrator** to use this command.",
-                ephemeral=True
+                ephemeral=False
             )
             return
 
