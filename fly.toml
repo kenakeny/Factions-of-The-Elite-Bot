@@ -2,6 +2,10 @@ app = "fotedev"
 primary_region = "bom"
 
 [build]
+  dockerfile = "Dockerfile"
+
+[processes]
+  app = "python main.py"
 
 [http_service]
   internal_port = 8080
@@ -10,9 +14,6 @@ primary_region = "bom"
   auto_start_machines = true
   min_machines_running = 1
   processes = ["app"]
-
-[processes]
-  app = "python main.py"
 
 [[vm]]
   cpu_kind = "shared"

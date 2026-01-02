@@ -1,6 +1,5 @@
 FROM python:3.11-slim
 
-# Install sqlite system dependency
 RUN apt-get update && apt-get install -y \
     sqlite3 \
     libsqlite3-dev \
@@ -12,5 +11,3 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-
-CMD ["python", "main.py"]
