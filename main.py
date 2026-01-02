@@ -113,4 +113,11 @@ async def main():
         print("Upgrade Tree extension loaded.")
         await bot.start(TOKEN)
 
-asyncio.run(main())
+import traceback
+# at line 116
+try:
+    asyncio.run(main())
+except Exception:
+    print("Exception in main():")
+    traceback.print_exc()
+    raise
