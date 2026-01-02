@@ -4,6 +4,7 @@ from discord.ext import commands
 import asyncio
 import logging
 from dotenv import load_dotenv
+from aiohttp import web
 
 logging.basicConfig(level=logging.INFO)
 
@@ -74,14 +75,34 @@ async def on_ready():
         bot.tree.copy_global_to(guild=guild)
         synced = await bot.tree.sync(guild=guild)
         print(f"Synced {len(synced)} commands.", flush=True)
-
     except Exception as e:
         print("Slash command sync FAILED:", repr(e), flush=True)
+
+# ---------------- FLY HEALTH SERVER ----------------
+
+async def start_health_server():
+    async def handle(request):
+        return web.Response(text="OK")
+
+    app = web.Application()
+    app.router.add_get("/", handle)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+
+    site = web.TCPSite(runner, "0.0.0.0", 8080)
+    await site.start()
+
+    logging.info("Fly health server running on port 8080")
 
 # ---------------- MAIN ENTRY ----------------
 
 async def main():
     print("Starting bot process...")
+
+    # 🔴 REQUIRED FOR FLY
+    await start_health_server()
+
     async with bot:
         await bot.load_extension("commands")
         print("Commands extension loaded.")
