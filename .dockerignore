@@ -1,2 +1,9 @@
 fly.toml
 .venv
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+data/
+*.db
