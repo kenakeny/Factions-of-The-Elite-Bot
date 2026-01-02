@@ -114,7 +114,6 @@ async def main():
         await bot.start(TOKEN)
 
 import traceback
-# at line 116
 try:
     asyncio.run(main())
 except Exception:
