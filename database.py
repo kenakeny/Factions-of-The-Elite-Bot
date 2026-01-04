@@ -10,8 +10,6 @@ DB_FILE = Path("/data/fote.db")
 # ---------------- CONNECTION ----------------
 
 def get_connection():
-    if not DB_FILE.exists():
-        raise RuntimeError("Database file does not exist. Please run the database initialization script.")
     return sqlite3.connect(DB_FILE)
 
 # ---------------- INITIALIZATION ----------------
