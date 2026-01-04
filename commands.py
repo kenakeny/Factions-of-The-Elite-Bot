@@ -869,7 +869,7 @@ class GameCommands(commands.Cog):
         await interaction.response.send_message(embed=embed)
         await thread.send(embed=embed)
 
-    # ---------------- KICK ----------------
+        # ---------------- KICK ----------------
 
     @app_commands.command(
         name="kick",
@@ -883,7 +883,7 @@ class GameCommands(commands.Cog):
         self,
         interaction: discord.Interaction,
         member: discord.Member | None = None,
-        user_id: int | None = None
+        user_id: str | None = None
     ):
 
         # -------- ADMIN CHECK --------
@@ -917,7 +917,20 @@ class GameCommands(commands.Cog):
             )
             return
 
-        target_id = member.id if member else user_id
+        # -------- RESOLVE TARGET ID --------
+        if member:
+            target_id = member.id
+            target_label = member.mention
+        else:
+            if not user_id.isdigit():
+                await interaction.response.send_message(
+                    "Discord user ID must contain **only numbers**.",
+                    ephemeral=True
+                )
+                return
+
+            target_id = int(user_id)
+            target_label = f"`{user_id}`"
 
         conn = get_connection()
         cursor = conn.cursor()
@@ -962,13 +975,8 @@ class GameCommands(commands.Cog):
                     await member.remove_roles(role)
 
         # -------- RESPONSE --------
-        if member:
-            desc = f"{member.mention} was kicked from **{faction}**."
-        else:
-            desc = f"User ID **{target_id}** was kicked from **{faction}**."
-
         embed = discord.Embed(
-            description=desc,
+            description=f"{target_label} was kicked from **{faction}**.",
             color=discord.Color.red()
         )
 
