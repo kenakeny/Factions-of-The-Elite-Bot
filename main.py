@@ -1,3 +1,4 @@
+import traceback
 import os
 import discord
 from discord.ext import commands
@@ -23,26 +24,7 @@ if not _APPLICATION_ID:
 
 APPLICATION_ID = int(_APPLICATION_ID)
 
-# ---------------- DATABASE ----------------
 
-from database import (
-    initialize_database,
-    seed_factions,
-    seed_shop_items
-)
-
-# ---------------- DATABASE INIT ----------------
-
-initialize_database()
-
-seed_factions([
-    ("Ayanokoji", 1453307346733371442, 1456360740108636313),
-    ("Ryuuen",    1453307416673390652, 1456361015536123914),
-    ("Suzune",    1453307379591413791, 1456360805996957953),
-    ("Honami",    1453307447698526353, 1456361050797768928),
-])
-
-seed_shop_items()
 
 # ---------------- CONFIG ----------------
 
@@ -63,6 +45,7 @@ bot = commands.Bot(
 
 # ---------------- READY EVENT ----------------
 
+
 @bot.event
 async def on_ready():
     print("Connected guilds:", [g.id for g in bot.guilds])
@@ -79,6 +62,7 @@ async def on_ready():
         print("Slash command sync FAILED:", repr(e), flush=True)
 
 # ---------------- FLY HEALTH SERVER ----------------
+
 
 async def start_health_server():
     async def handle(request):
@@ -98,6 +82,7 @@ async def start_health_server():
 
 # ---------------- MAIN ENTRY ----------------
 
+
 async def main():
     print("Starting bot process...")
 
@@ -113,7 +98,6 @@ async def main():
         print("Upgrade Tree extension loaded.")
         await bot.start(TOKEN)
 
-import traceback
 try:
     asyncio.run(main())
 except Exception:

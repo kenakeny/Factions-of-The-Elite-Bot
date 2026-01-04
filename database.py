@@ -3,17 +3,16 @@ from pathlib import Path
 
 # ---------------- DATABASE PATH ----------------
 
-DB_PATH = Path("data")
-DB_PATH.mkdir(exist_ok=True)
+DB_FILE = Path("/data/fote.db")
 
-DB_FILE = DB_PATH / "fote.db"
-
+#holy shit
 
 # ---------------- CONNECTION ----------------
 
 def get_connection():
+    if not DB_FILE.exists():
+        raise RuntimeError("Database file does not exist. Please run the database initialization script.")
     return sqlite3.connect(DB_FILE)
-
 
 # ---------------- INITIALIZATION ----------------
 
