@@ -782,13 +782,32 @@ class GameCommands(commands.Cog):
 
         # ---- CHECK CHALLENGER ----
         cursor.execute("""
-            SELECT ace_cards
+            SELECT ace_cards, has_face_card
             FROM players
             WHERE player_id = ?
         """, (challenger.id,))
         row = cursor.fetchone()
 
-        if not row or row[0] <= 0:
+        if not row:
+            conn.close()
+            await interaction.response.send_message(
+                "You are not registered in any faction.",
+                ephemeral=True
+            )
+            return
+
+        ace_cards, has_face_card = row
+
+        # ❌ FACE CARD HOLDERS CANNOT CHALLENGE
+        if has_face_card == 1:
+            conn.close()
+            await interaction.response.send_message(
+                "Face Card holders **cannot challenge other Face Cards**.",
+                ephemeral=True
+            )
+            return
+
+        if ace_cards <= 0:
             conn.close()
             await interaction.response.send_message(
                 "You need at least **1 Ace Card** to issue a challenge.",
@@ -841,7 +860,7 @@ class GameCommands(commands.Cog):
         embed = discord.Embed(
             description=(
                 f"{challenger.mention} has challenged {target_member.mention}!\n"
-                f"**Target Card:** {face_card.value}!\n"
+                f"**Target Card:** {face_card.value}\n"
                 f"**1 Ace Card consumed.**"
             ),
             color=discord.Color.dark_red()
@@ -854,12 +873,17 @@ class GameCommands(commands.Cog):
 
     @app_commands.command(
         name="kick",
-        description="Remove a player from their faction"
+        description="Remove a player from their faction (member or user ID)"
+    )
+    @app_commands.describe(
+        member="Kick a current server member",
+        user_id="Kick by Discord user ID (use if user already left)"
     )
     async def kick(
         self,
         interaction: discord.Interaction,
-        member: discord.Member
+        member: discord.Member | None = None,
+        user_id: int | None = None
     ):
 
         # -------- ADMIN CHECK --------
@@ -878,28 +902,46 @@ class GameCommands(commands.Cog):
             )
             return
 
+        # -------- INPUT VALIDATION --------
+        if member is None and user_id is None:
+            await interaction.response.send_message(
+                "You must provide **either a member or a user ID**.",
+                ephemeral=True
+            )
+            return
+
+        if member is not None and user_id is not None:
+            await interaction.response.send_message(
+                "Provide **only one**: member **or** user ID, not both.",
+                ephemeral=True
+            )
+            return
+
+        target_id = member.id if member else user_id
+
         conn = get_connection()
         cursor = conn.cursor()
 
         cursor.execute(
             "SELECT faction FROM players WHERE player_id = ?",
-            (member.id,)
+            (target_id,)
         )
         row = cursor.fetchone()
 
         if not row:
             conn.close()
             await interaction.response.send_message(
-                "This player is not in a faction.",
+                "That player is not in any faction.",
                 ephemeral=True
             )
             return
 
         faction = row[0]
 
+        # -------- DELETE PLAYER --------
         cursor.execute(
             "DELETE FROM players WHERE player_id = ?",
-            (member.id,)
+            (target_id,)
         )
 
         cursor.execute("""
@@ -911,15 +953,22 @@ class GameCommands(commands.Cog):
         conn.commit()
         conn.close()
 
-        # -------- REMOVE FACTION ROLE --------
-        role_id = FACTION_ROLES.get(faction)
-        if role_id:
-            role = interaction.guild.get_role(role_id)
-            if role:
-                await member.remove_roles(role)
+        # -------- REMOVE ROLE IF MEMBER EXISTS --------
+        if member:
+            role_id = FACTION_ROLES.get(faction)
+            if role_id:
+                role = interaction.guild.get_role(role_id)
+                if role:
+                    await member.remove_roles(role)
+
+        # -------- RESPONSE --------
+        if member:
+            desc = f"{member.mention} was kicked from **{faction}**."
+        else:
+            desc = f"User ID **{target_id}** was kicked from **{faction}**."
 
         embed = discord.Embed(
-            description=f"{member.mention} was kicked from **{faction}**.",
+            description=desc,
             color=discord.Color.red()
         )
 
