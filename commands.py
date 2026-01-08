@@ -481,7 +481,13 @@ class GameCommands(commands.Cog):
         app_commands.Choice(name="Add", value="add"),
         app_commands.Choice(name="Remove", value="remove"),
     ])
-    async def inject(self, interaction: discord.Interaction, member: discord.Member, action: app_commands.Choice[str], amount: int):
+    async def inject(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        action: app_commands.Choice[str],
+        amount: int
+    ):
 
         # -------- ADMIN CHECK --------
         if not interaction.user.guild_permissions.administrator:
@@ -499,8 +505,12 @@ class GameCommands(commands.Cog):
             )
             return
 
+        # -------- AMOUNT CHECK --------
         if amount <= 0:
-            await interaction.response.send_message("Amount must be positive.", ephemeral=True)
+            await interaction.response.send_message(
+                "Amount must be positive.",
+                ephemeral=True
+            )
             return
 
         sign = amount if action.value == "add" else -amount
@@ -509,6 +519,22 @@ class GameCommands(commands.Cog):
         conn = get_connection()
         cursor = conn.cursor()
 
+        # -------- PLAYER EXISTS CHECK --------
+        cursor.execute(
+            "SELECT 1 FROM players WHERE player_id = ?",
+            (member.id,)
+        )
+        exists = cursor.fetchone()
+
+        if not exists:
+            conn.close()
+            await interaction.response.send_message(
+                "That player is **not in any faction**.",
+                ephemeral=True
+            )
+            return
+
+        # -------- UPDATE POINTS --------
         cursor.execute(
             "UPDATE players SET private_points = private_points + ? WHERE player_id = ?",
             (sign, member.id)
@@ -532,7 +558,7 @@ class GameCommands(commands.Cog):
 
         await interaction.response.send_message(
             embed=discord.Embed(
-                description=f"{action.name}ed **{amount:,} PPts** for {member.mention}.",
+                description=f"{verb} **{amount:,} PPts** for {member.mention}.",
                 color=discord.Color.purple()
             )
         )
@@ -1745,7 +1771,8 @@ class GameCommands(commands.Cog):
             return
 
         member_list = "\n".join(
-            f"- {member.mention}" for member in members
+            f"- {member.mention} ({member.name})"
+            for member in members
         )
 
         embed = discord.Embed(
