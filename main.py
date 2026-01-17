@@ -96,6 +96,8 @@ async def main():
         print("Shop extension loaded.")
         await bot.load_extension("upgrades")
         print("Upgrade Tree extension loaded.")
+        await bot.load_extension("danganronpa")
+        print("Game 1 extension loaded.")
         await bot.start(TOKEN)
 
 try:

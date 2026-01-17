@@ -41,7 +41,7 @@ FACE_CARD_IMAGES = {
 }
 
 FACTION_ICONS = {
-    "Honami": "https://cdn.discordapp.com/attachments/1455877331976716452/1455877368647516264/IMG_20251231_161250.jpg",
+    "Honami": "https://cdn.discordapp.com/attachments/1455877331976716452/1459543713700253747/1000418357.jpg?ex=6963a982&is=69625802&hm=f27a1276e5acfc319ccb59b365617a450f20cb2ef5ab99d337f646ad3cabc99d&",
     "Ayanokoji": "https://media.discordapp.net/attachments/1455877331976716452/1455877379703439545/IMG_20251231_162404.jpg",
     "Ryuuen": "https://cdn.discordapp.com/attachments/1455877331976716452/1455877373642805342/IMG_20251231_162006.jpg",
     "Suzune": "https://cdn.discordapp.com/attachments/1455877331976716452/1455877387698049066/1000417489.jpg"
