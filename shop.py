@@ -7,6 +7,21 @@ from database import get_connection
 from commands import in_faction_category
 
 # --------------------------------------------------
+# ACTIVE SHOP MENU GUARD
+# --------------------------------------------------
+
+ACTIVE_SHOP_MENUS: set[int] = set()
+
+def acquire_shop_menu(user_id: int) -> bool:
+    if user_id in ACTIVE_SHOP_MENUS:
+        return False
+    ACTIVE_SHOP_MENUS.add(user_id)
+    return True
+
+def release_shop_menu(user_id: int):
+    ACTIVE_SHOP_MENUS.discard(user_id)
+
+# --------------------------------------------------
 # SHOP ITEM DESCRIPTIONS (USER-FACING)
 # --------------------------------------------------
 
@@ -37,6 +52,11 @@ ITEM_DESCRIPTIONS = {
         "Replace a face-card game this month with your own ruleset, must follow suit conditions.\n"
         "_Passive Item_"
     ),
+    "Hired Guns": (
+        "Get a player outside Factions to play a Face Card Game "
+        "on your behalf once per month.\n"
+        "_Passive Item_"
+    ),
     "Ace Card": (
         "Grants an **Ace Card**, used to issue challenges."
     ),
@@ -48,9 +68,9 @@ LIMITED_ITEMS = {
     "Forced Participation",
     "Game Reveal",
     "Game Manipulate",
+    "Hired Guns",
     "Ace Card",
 }
-
 
 # --------------------------------------------------
 # SHOP SELECT
@@ -98,6 +118,7 @@ class ShopSelect(discord.ui.Select):
 
         if not row:
             conn.close()
+            release_shop_menu(interaction.user.id)
             await interaction.response.send_message(
                 "You are not in a faction.",
                 ephemeral=True
@@ -105,12 +126,11 @@ class ShopSelect(discord.ui.Select):
             return
 
         ppts, items_json, ace_cards = row
-
-        # SAFE JSON LOAD
         items_dict = json.loads(items_json) if items_json else {}
 
         if ppts < price:
             conn.close()
+            release_shop_menu(interaction.user.id)
             await interaction.response.send_message(
                 "You do not have enough Private Points.",
                 ephemeral=True
@@ -119,6 +139,7 @@ class ShopSelect(discord.ui.Select):
 
         if stock is not None and stock <= 0:
             conn.close()
+            release_shop_menu(interaction.user.id)
             await interaction.response.send_message(
                 "This item is out of stock.",
                 ephemeral=True
@@ -163,12 +184,17 @@ class ShopSelect(discord.ui.Select):
             ephemeral=True
         )
 
+        release_shop_menu(interaction.user.id)
+
 
 class ShopView(discord.ui.View):
-    def __init__(self, items):
+    def __init__(self, items, user_id: int):
         super().__init__(timeout=180)
+        self.user_id = user_id
         self.add_item(ShopSelect(items))
 
+    async def on_timeout(self):
+        release_shop_menu(self.user_id)
 
 # --------------------------------------------------
 # SHOP COG
@@ -186,6 +212,13 @@ class Shop(commands.Cog):
         if not in_faction_category(interaction):
             await interaction.response.send_message(
                 "This command can only be used inside faction channels.",
+                ephemeral=True
+            )
+            return
+
+        if not acquire_shop_menu(interaction.user.id):
+            await interaction.response.send_message(
+                "❌ You already have the shop open.",
                 ephemeral=True
             )
             return
@@ -223,7 +256,7 @@ class Shop(commands.Cog):
 
         await interaction.response.send_message(
             embed=embed,
-            view=ShopView(items)
+            view=ShopView(items, interaction.user.id)
         )
 
     # ---------------- RESTOCK ----------------

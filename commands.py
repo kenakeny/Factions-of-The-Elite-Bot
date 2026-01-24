@@ -47,6 +47,17 @@ FACTION_ICONS = {
     "Suzune": "https://cdn.discordapp.com/attachments/1455877331976716452/1455877387698049066/1000417489.jpg"
 }
 
+ACTIVE_ITEM_MENUS: set[int] = set()
+
+def acquire_item_menu(user_id: int) -> bool:
+    if user_id in ACTIVE_ITEM_MENUS:
+        return False
+    ACTIVE_ITEM_MENUS.add(user_id)
+    return True
+
+def release_item_menu(user_id: int):
+    ACTIVE_ITEM_MENUS.discard(user_id)
+
 # --------------------------------------------------
 # CARDS & ITEMS
 # --------------------------------------------------
@@ -71,6 +82,7 @@ SHOP_ITEMS = [
     "Forced Participation",
     "Game Reveal",
     "Game Manipulate",
+    "Hired Guns",
 ]
 
 # -------- ALL ITEMS (FOR DEBUG / ADMIN) --------
@@ -1221,7 +1233,7 @@ class GameCommands(commands.Cog):
             ephemeral=True
         )
 
-    # ===================== ITEM =====================
+        # ===================== ITEM =====================
 
     @app_commands.command(name="item", description="Use one of your items")
     async def item(self, interaction: discord.Interaction):
@@ -1230,6 +1242,14 @@ class GameCommands(commands.Cog):
         if not in_faction_category(interaction):
             await interaction.response.send_message(
                 "This command can only be used inside faction channels.",
+                ephemeral=True
+            )
+            return
+
+        # -------- ACTIVE MENU CHECK --------
+        if not acquire_item_menu(interaction.user.id):
+            await interaction.response.send_message(
+                "❌ You already have an item menu open.",
                 ephemeral=True
             )
             return
@@ -1246,6 +1266,7 @@ class GameCommands(commands.Cog):
 
         if not row:
             conn.close()
+            release_item_menu(interaction.user.id)
             await interaction.response.send_message(
                 "You are not registered in the game.",
                 ephemeral=True
@@ -1257,6 +1278,7 @@ class GameCommands(commands.Cog):
 
         if not items:
             conn.close()
+            release_item_menu(interaction.user.id)
             await interaction.response.send_message(
                 "You have no usable items.",
                 ephemeral=True
@@ -1292,6 +1314,7 @@ class GameCommands(commands.Cog):
                             "Face card holders cannot change factions.",
                             ephemeral=True
                         )
+                        release_item_menu(interaction.user.id)
                         return
 
                     class FactionSelect(discord.ui.Select):
@@ -1320,9 +1343,9 @@ class GameCommands(commands.Cog):
                                     "That faction is currently full.",
                                     ephemeral=True
                                 )
+                                release_item_menu(interaction.user.id)
                                 return
 
-                            # consume item
                             items[item_name] -= 1
                             if items[item_name] <= 0:
                                 del items[item_name]
@@ -1365,6 +1388,8 @@ class GameCommands(commands.Cog):
                                 ephemeral=True
                             )
 
+                            release_item_menu(interaction.user.id)
+
                     view = discord.ui.View()
                     view.add_item(FactionSelect())
                     await i.response.send_message(
@@ -1383,6 +1408,7 @@ class GameCommands(commands.Cog):
                             "Face card holders cannot swap factions.",
                             ephemeral=True
                         )
+                        release_item_menu(interaction.user.id)
                         return
 
                     class SwapSelect(discord.ui.UserSelect):
@@ -1401,6 +1427,7 @@ class GameCommands(commands.Cog):
                                     "Target is not in the game.",
                                     ephemeral=True
                                 )
+                                release_item_menu(interaction.user.id)
                                 return
 
                             t_faction, t_items_json, t_has_face = row
@@ -1411,6 +1438,7 @@ class GameCommands(commands.Cog):
                                     "Swap not possible.",
                                     ephemeral=True
                                 )
+                                release_item_menu(interaction.user.id)
                                 return
 
                             class SwapView(discord.ui.View):
@@ -1455,12 +1483,15 @@ class GameCommands(commands.Cog):
                                         view=None
                                     )
 
+                                    release_item_menu(interaction.user.id)
+
                                 @discord.ui.button(label="Reject", style=discord.ButtonStyle.red)
                                 async def reject(self, bi: discord.Interaction, _):
                                     await bi.response.edit_message(
                                         content="Faction swap rejected.",
                                         view=None
                                     )
+                                    release_item_menu(interaction.user.id)
 
                             embed = discord.Embed(
                                 title="Faction Swap Request",
@@ -1506,6 +1537,7 @@ class GameCommands(commands.Cog):
                                     "Invalid target.",
                                     ephemeral=True
                                 )
+                                release_item_menu(interaction.user.id)
                                 return
 
                             stolen = row[0] // 2
@@ -1550,6 +1582,8 @@ class GameCommands(commands.Cog):
                                 ephemeral=True
                             )
 
+                            release_item_menu(interaction.user.id)
+
                     view = discord.ui.View()
                     view.add_item(StealSelect())
                     await i.response.send_message(
@@ -1561,7 +1595,6 @@ class GameCommands(commands.Cog):
                 # =====================================================
                 # CONTRACT
                 # =====================================================
-
                 elif item_name == "Contract":
 
                     class ContractModal(discord.ui.Modal, title="Draft Contract"):
@@ -1578,6 +1611,7 @@ class GameCommands(commands.Cog):
                                     "Invalid target.",
                                     ephemeral=True
                                 )
+                                release_item_menu(interaction.user.id)
                                 return
 
                             class ContractView(discord.ui.View):
@@ -1585,15 +1619,11 @@ class GameCommands(commands.Cog):
                                     super().__init__(timeout=300)
                                     self.terms_text = terms_text
 
-                                @discord.ui.button(
-                                    label="Accept",
-                                    style=discord.ButtonStyle.green
-                                )
+                                @discord.ui.button(label="Accept", style=discord.ButtonStyle.green)
                                 async def accept(self, bi: discord.Interaction, _):
                                     if bi.user.id != target.id:
                                         return
 
-                                    # consume item ONLY on accept
                                     items[item_name] -= 1
                                     if items[item_name] <= 0:
                                         del items[item_name]
@@ -1622,15 +1652,15 @@ class GameCommands(commands.Cog):
                                         view=None
                                     )
 
-                                @discord.ui.button(
-                                    label="Reject",
-                                    style=discord.ButtonStyle.red
-                                )
+                                    release_item_menu(interaction.user.id)
+
+                                @discord.ui.button(label="Reject", style=discord.ButtonStyle.red)
                                 async def reject(self, bi: discord.Interaction, _):
                                     await bi.response.edit_message(
                                         content="Contract rejected.",
                                         view=None
                                     )
+                                    release_item_menu(interaction.user.id)
 
                             embed = discord.Embed(
                                 title="📜 Contract Proposal",
@@ -1662,15 +1692,22 @@ class GameCommands(commands.Cog):
                         f"**{item_name}** is a passive item.",
                         ephemeral=True
                     )
+                    release_item_menu(interaction.user.id)
 
-        view = discord.ui.View()
+        view = discord.ui.View(timeout=180)
         view.add_item(ItemSelect())
+
+        async def on_timeout():
+            release_item_menu(interaction.user.id)
+
+        view.on_timeout = on_timeout
 
         await interaction.response.send_message(
             "Select an item to use:",
             view=view,
             ephemeral=True
         )
+
 
     # ===================== LEADERBOARD =====================
 
