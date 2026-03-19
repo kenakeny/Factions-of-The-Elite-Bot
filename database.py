@@ -1,4 +1,5 @@
 import sqlite3
+import aiosqlite
 from pathlib import Path
 
 # ---------------- DATABASE PATH ----------------
@@ -10,7 +11,17 @@ DB_FILE = Path("/data/fote.db")
 # ---------------- CONNECTION ----------------
 
 def get_connection():
-    return sqlite3.connect(DB_FILE)
+    """Get synchronous database connection (for legacy code)"""
+    conn = sqlite3.connect(DB_FILE, timeout=10.0)
+    conn.execute("PRAGMA journal_mode=WAL")  # Enable WAL mode for better concurrency
+    return conn
+
+async def get_async_connection():
+    """Get asynchronous database connection (for Discord commands)"""
+    conn = await aiosqlite.connect(DB_FILE, timeout=10.0)
+    await conn.execute("PRAGMA journal_mode=WAL")  # Enable WAL mode for better concurrency
+    conn.row_factory = aiosqlite.Row
+    return conn
 
 # ---------------- INITIALIZATION ----------------
 
