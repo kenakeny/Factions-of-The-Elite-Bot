@@ -96,8 +96,6 @@ async def main():
         print("Shop extension loaded.")
         await bot.load_extension("upgrades")
         print("Upgrade Tree extension loaded.")
-        await bot.load_extension("aow")
-        print("AOW extension loaded.")
         await bot.start(TOKEN)
 
 try:
