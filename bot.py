@@ -56,7 +56,46 @@ def track_background_task(task: asyncio.Task) -> None:
 
 @bot.event
 async def on_ready():
-    print(f"✅ Logged in as {bot.user}")
+    """
+    Called when the bot successfully connects to Discord
+    Syncs all slash commands with Discord servers
+    """
+    print("Connected guilds:", [g.id for g in bot.guilds])
+    print(f"✅ Logged in as {bot.user}", flush=True)
+    print(f"📊 Bot is in {len(bot.guilds)} guild(s)")
+    
+    # # # TEMPORARY CODE TO CLEAR OLD COMMANDS, ONLY USE WHEN CLEARING OLD COMMANDS
+    # try:
+    #     if GUILD_ID:
+    #         guild = discord.Object(id=GUILD_ID)
+    #         bot.tree.clear_commands(guild=guild)
+    #         await bot.tree.sync(guild=guild)
+    #         print("🧹 Cleared guild commands", flush=True)
+    #     bot.tree.clear_commands(guild=None)
+    #     await bot.tree.sync(guild=None)
+    #     print("🧹 Cleared global commands", flush=True)
+    # except Exception as e:
+    #     print(f'❌ Failed to clear commands: {e}', flush=True)
+    # # # END TEMPORARY CODE
+
+        # Sync slash commands with Discord
+    try:
+        if GUILD_ID:
+            guild = discord.Object(id=GUILD_ID)
+
+            # Clear old commands to prevent duplicates
+            bot.tree.clear_commands(guild=guild)
+
+            # Sync fresh commands
+            synced = await bot.tree.sync(guild=guild)
+            print(f'🔄 Synced {len(synced)} command(s) to guild', flush=True)
+        else:
+            synced = await bot.tree.sync()
+            print(f'🔄 Synced {len(synced)} command(s) globally', flush=True)
+
+    except Exception as e:
+        print(f'❌ Failed to sync commands: {e}', flush=True)
+        traceback.print_exc()
 
 # ===== GLOBAL ERROR HANDLER =====
 
@@ -177,20 +216,18 @@ async def on_user_update(before, after):
 
 @bot.event
 async def setup_hook():
-    print("🚀 Setup starting")
-
-    # load commands FIRST
+    """
+    Called before the bot connects to Discord
+    Used to load cogs
+    """
+    
+    # Load cogs
     await load_cogs()
-    print("📦 Cogs loaded")
 
-    # sync AFTER commands exist
-    if GUILD_ID:
-        guild = discord.Object(id=int(GUILD_ID))
-        synced = await bot.tree.sync(guild=guild)
-        print(f"✅ Synced {len(synced)} commands")
-    else:
-        synced = await bot.tree.sync()
-        print(f"✅ Synced {len(synced)} commands")
+    # Warm Cloudinary images in the background (non-blocking)
+    warmup_task = asyncio.create_task(warm_up_cloudinary_images())
+    track_background_task(warmup_task)
+
 # ===== RUN THE BOT =====
 
 async def main():
