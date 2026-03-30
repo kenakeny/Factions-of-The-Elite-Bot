@@ -56,17 +56,7 @@ def track_background_task(task: asyncio.Task) -> None:
 
 @bot.event
 async def on_ready():
-    """
-    Called when the bot successfully connects to Discord
-    """
-    print("Connected guilds:", [g.id for g in bot.guilds])
-    print(f"✅ Logged in as {bot.user}", flush=True)
-    print(f"📊 Bot is in {len(bot.guilds)} guild(s)")
-
-    # ❌ IMPORTANT: DO NOT SYNC HERE
-    # on_ready runs multiple times → causes duplicate commands
-
-
+    print(f"✅ Logged in as {bot.user}")
 # ===== GLOBAL ERROR HANDLER =====
 
 @bot.tree.error
@@ -157,7 +147,8 @@ async def load_cogs():
         except Exception as e:
             print(f"❌ Failed to load {cog}: {e}")
             traceback.print_exc()
-    print("✅ All cogs loaded!\n")
+    print("✅ All cogs loaded!\n")        
+    print("Local commands:", len(bot.tree.get_commands()))
 
 # ===== FLY.IO HEALTH SERVER =====
 
@@ -186,43 +177,21 @@ async def on_user_update(before, after):
 
 @bot.event
 async def setup_hook():
-    """
-    Runs once before bot connects
-    PERFECT place for syncing commands
-    """
+    print("🚀 Setup hook running")
 
-    # Load cogs
+    # 1. Load cogs (this registers commands)
     await load_cogs()
 
-    # ================= 🔥 TEMP CLEAN (RUN ONCE ONLY) =================
-    # 👉 UNCOMMENT THESE 2 LINES FOR FIRST RUN ONLY
-    # 👉 This removes ALL old duplicate commands from Discord
-    #
-    bot.tree.clear_commands(guild=None)
-    await bot.tree.sync(guild=None)
-    #
-    # 👉 AFTER FIRST RUN: COMMENT THEM BACK
+    print("📦 Cogs loaded")
 
-    # ================= ✅ GUILD-ONLY SYNC =================
-    try:
-        if GUILD_ID:
-            guild = discord.Object(id=int(GUILD_ID))
-
-            # Clear old guild commands (prevents duplicates)
-            bot.tree.clear_commands(guild=guild)
-
-            # Sync ONLY to your guild (instant updates)
-            synced = await bot.tree.sync(guild=guild)
-            print(f'🔄 Synced {len(synced)} command(s) to guild', flush=True)
-
-    except Exception as e:
-        print(f'❌ Failed to sync commands: {e}', flush=True)
-        traceback.print_exc()
-
-    # Background task
-    warmup_task = asyncio.create_task(warm_up_cloudinary_images())
-    track_background_task(warmup_task)
-
+    # 2. Sync commands to Discord
+    if GUILD_ID:
+        guild = discord.Object(id=GUILD_ID)
+        synced = await bot.tree.sync(guild=guild)
+        print(f"✅ Synced {len(synced)} commands to guild")
+    else:
+        synced = await bot.tree.sync()
+        print(f"✅ Synced {len(synced)} global commands")
 # ===== RUN THE BOT =====
 
 async def main():
