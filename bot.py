@@ -57,6 +57,7 @@ def track_background_task(task: asyncio.Task) -> None:
 @bot.event
 async def on_ready():
     print(f"✅ Logged in as {bot.user}")
+
 # ===== GLOBAL ERROR HANDLER =====
 
 @bot.tree.error
@@ -148,7 +149,6 @@ async def load_cogs():
             print(f"❌ Failed to load {cog}: {e}")
             traceback.print_exc()
     print("✅ All cogs loaded!\n")        
-    print("Local commands:", len(bot.tree.get_commands()))
 
 # ===== FLY.IO HEALTH SERVER =====
 
@@ -177,21 +177,37 @@ async def on_user_update(before, after):
 
 @bot.event
 async def setup_hook():
-    print("🚀 Setup hook running")
+    print("🔥 FULL RESET + REBUILD")
 
-    # 1. Load cogs (this registers commands)
+    # ===== 1. WIPE EVERYTHING FROM DISCORD =====
+    if GUILD_ID:
+        guild = discord.Object(id=int(GUILD_ID))
+
+        # Clear guild commands
+        bot.tree.clear_commands(guild=guild)
+        await bot.tree.sync(guild=guild)
+        print("🧹 Guild commands wiped")
+
+    # Clear global commands
+    bot.tree.clear_commands(guild=None)
+    await bot.tree.sync()
+    print("🧹 Global commands wiped")
+
+    # ===== 2. LOAD YOUR COMMANDS =====
     await load_cogs()
-
     print("📦 Cogs loaded")
 
-    # 2. Sync commands to Discord
+    print("Local commands after load:", len(bot.tree.get_commands()))
+
+    # ===== 3. SYNC FRESH COMMANDS =====
     if GUILD_ID:
-        guild = discord.Object(id=GUILD_ID)
+        guild = discord.Object(id=int(GUILD_ID))
         synced = await bot.tree.sync(guild=guild)
-        print(f"✅ Synced {len(synced)} commands to guild")
+        print(f"✅ Re-synced {len(synced)} commands to guild")
     else:
         synced = await bot.tree.sync()
-        print(f"✅ Synced {len(synced)} global commands")
+        print(f"✅ Re-synced {len(synced)} global commands")
+
 # ===== RUN THE BOT =====
 
 async def main():
