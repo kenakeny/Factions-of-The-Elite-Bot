@@ -217,17 +217,12 @@ async def on_user_update(before, after):
 @bot.event
 async def setup_hook():
     await load_cogs()
-
-    # 🧹 ONE-TIME: nuke global commands (remove after first run)
-    bot.tree.clear_commands(guild=None)
-    await bot.tree.sync()
-    print("🧹 Wiped global commands")
-
     try:
         if GUILD_ID:
             guild = discord.Object(id=int(GUILD_ID))
             synced = await bot.tree.sync(guild=guild)
             print(f'🔄 Synced {len(synced)} command(s) to guild')
+            print("fuck u ape and fk ur gacha, if this doesnt work we'll revert to ur push OR keep the bot offline for a few hours")
     except Exception as e:
         print(f'❌ Failed to sync commands: {e}')
         traceback.print_exc()
