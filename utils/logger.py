@@ -4,7 +4,7 @@ import logging
 from typing import Optional, List, Dict, Any
 
 # 🔧 CONFIG
-LOG_CHANNEL_ID = 1456309947699560448
+LOG_CHANNEL_ID = 1456360145176232151
 
 log = logging.getLogger(__name__)
 
