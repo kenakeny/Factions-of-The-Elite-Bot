@@ -177,37 +177,20 @@ async def on_user_update(before, after):
 
 @bot.event
 async def setup_hook():
-    print("🔥 FULL RESET + REBUILD")
+    print("🚀 Setup starting")
 
-    # ===== 1. WIPE EVERYTHING FROM DISCORD =====
-    if GUILD_ID:
-        guild = discord.Object(id=int(GUILD_ID))
-
-        # Clear guild commands
-        bot.tree.clear_commands(guild=guild)
-        await bot.tree.sync(guild=guild)
-        print("🧹 Guild commands wiped")
-
-    # Clear global commands
-    bot.tree.clear_commands(guild=None)
-    await bot.tree.sync()
-    print("🧹 Global commands wiped")
-
-    # ===== 2. LOAD YOUR COMMANDS =====
+    # load commands FIRST
     await load_cogs()
     print("📦 Cogs loaded")
 
-    print("Local commands after load:", len(bot.tree.get_commands()))
-
-    # ===== 3. SYNC FRESH COMMANDS =====
+    # sync AFTER commands exist
     if GUILD_ID:
         guild = discord.Object(id=int(GUILD_ID))
         synced = await bot.tree.sync(guild=guild)
-        print(f"✅ Re-synced {len(synced)} commands to guild")
+        print(f"✅ Synced {len(synced)} commands")
     else:
         synced = await bot.tree.sync()
-        print(f"✅ Re-synced {len(synced)} global commands")
-
+        print(f"✅ Synced {len(synced)} commands")
 # ===== RUN THE BOT =====
 
 async def main():
