@@ -66,17 +66,17 @@ async def on_ready():
     print(f"📊 Bot is in {len(bot.guilds)} guild(s)")
     
     # # TEMPORARY CODE TO CLEAR OLD COMMANDS, ONLY USE WHEN CLEARING OLD COMMANDS
-    # try:
-    #     if GUILD_ID:
-    #         guild = discord.Object(id=GUILD_ID)
-    #         bot.tree.clear_commands(guild=guild)
-    #         await bot.tree.sync(guild=guild)
-    #         print("🧹 Cleared guild commands", flush=True)
-    #     bot.tree.clear_commands(guild=None)
-    #     await bot.tree.sync(guild=None)
-    #     print("🧹 Cleared global commands", flush=True)
-    # except Exception as e:
-    #     print(f'❌ Failed to clear commands: {e}', flush=True)
+    try:
+        if GUILD_ID:
+            guild = discord.Object(id=GUILD_ID)
+            bot.tree.clear_commands(guild=guild)
+            await bot.tree.sync(guild=guild)
+            print("🧹 Cleared guild commands", flush=True)
+        bot.tree.clear_commands(guild=None)
+        await bot.tree.sync(guild=None)
+        print("🧹 Cleared global commands", flush=True)
+    except Exception as e:
+        print(f'❌ Failed to clear commands: {e}', flush=True)
 
     # Sync slash commands with Discord
     try:
