@@ -224,7 +224,32 @@ async def setup_hook():
     # Load cogs
     await load_cogs()
 
-    # Warm Cloudinary images in the background (non-blocking)
+    # ================= 🔥 TEMP CLEAN (RUN ONCE ONLY) =================
+    # 👉 UNCOMMENT THESE 2 LINES FOR FIRST RUN ONLY
+    # 👉 This removes ALL old duplicate commands from Discord
+    #
+    # bot.tree.clear_commands(guild=None)
+    # await bot.tree.sync(guild=None)
+    #
+    # 👉 AFTER FIRST RUN: COMMENT THEM BACK
+
+    # ================= ✅ GUILD-ONLY SYNC =================
+    try:
+        if GUILD_ID:
+            guild = discord.Object(id=int(GUILD_ID))
+
+            # Clear old guild commands (prevents duplicates)
+            bot.tree.clear_commands(guild=guild)
+
+            # Sync ONLY to your guild (instant updates)
+            synced = await bot.tree.sync(guild=guild)
+            print(f'🔄 Synced {len(synced)} command(s) to guild', flush=True)
+
+    except Exception as e:
+        print(f'❌ Failed to sync commands: {e}', flush=True)
+        traceback.print_exc()
+
+    # Background task
     warmup_task = asyncio.create_task(warm_up_cloudinary_images())
     track_background_task(warmup_task)
 
