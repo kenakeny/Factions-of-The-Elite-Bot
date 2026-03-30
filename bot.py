@@ -65,7 +65,7 @@ async def on_ready():
     print(f"✅ Logged in as {bot.user}", flush=True)
     print(f"📊 Bot is in {len(bot.guilds)} guild(s)")
     
-    # # # TEMPORARY CODE TO CLEAR OLD COMMANDS, ONLY USE WHEN CLEARING OLD COMMANDS
+    # # # TEMPORARY CODE TO CLEAR OLD COMMANDS (USE ONLY ONCE)
     # try:
     #     if GUILD_ID:
     #         guild = discord.Object(id=GUILD_ID)
@@ -79,13 +79,16 @@ async def on_ready():
     #     print(f'❌ Failed to clear commands: {e}', flush=True)
     # # # END TEMPORARY CODE
 
-        # Sync slash commands with Discord
+    # Sync slash commands with Discord
     try:
         if GUILD_ID:
             guild = discord.Object(id=GUILD_ID)
 
             # Clear old commands to prevent duplicates
             bot.tree.clear_commands(guild=guild)
+
+            # IMPORTANT: copy global commands to this guild
+            bot.tree.copy_global_to(guild=guild)
 
             # Sync fresh commands
             synced = await bot.tree.sync(guild=guild)
