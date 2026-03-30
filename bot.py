@@ -216,43 +216,24 @@ async def on_user_update(before, after):
 
 @bot.event
 async def setup_hook():
-    """
-    Called before the bot connects to Discord
-    Used to load cogs
-    """
-    
-    # Load cogs
     await load_cogs()
 
-    # ================= 🔥 TEMP CLEAN (RUN ONCE ONLY) =================
-    # 👉 UNCOMMENT THESE 2 LINES FOR FIRST RUN ONLY
-    # 👉 This removes ALL old duplicate commands from Discord
-    #
-    # bot.tree.clear_commands(guild=None)
-    # await bot.tree.sync(guild=None)
-    #
-    # 👉 AFTER FIRST RUN: COMMENT THEM BACK
+    # 🧹 ONE-TIME: nuke global commands (remove after first run)
+    bot.tree.clear_commands(guild=None)
+    await bot.tree.sync()
+    print("🧹 Wiped global commands")
 
-    # ================= ✅ GUILD-ONLY SYNC =================
     try:
         if GUILD_ID:
             guild = discord.Object(id=int(GUILD_ID))
-
-            # Clear old guild commands (prevents duplicates)
-            bot.tree.clear_commands(guild=guild)
-
-            # Sync ONLY to your guild (instant updates)
             synced = await bot.tree.sync(guild=guild)
-            print(f'🔄 Synced {len(synced)} command(s) to guild', flush=True)
-
+            print(f'🔄 Synced {len(synced)} command(s) to guild')
     except Exception as e:
-        print(f'❌ Failed to sync commands: {e}', flush=True)
+        print(f'❌ Failed to sync commands: {e}')
         traceback.print_exc()
 
-    # Background task
     warmup_task = asyncio.create_task(warm_up_cloudinary_images())
     track_background_task(warmup_task)
-
 # ===== RUN THE BOT =====
 
 async def main():
