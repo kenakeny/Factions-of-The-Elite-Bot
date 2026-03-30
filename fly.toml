@@ -5,7 +5,7 @@ primary_region = "bom"
   dockerfile = "Dockerfile"
 
 [processes]
-  app = "python main.py"
+  app = "python bot.py"
 
 [http_service]
   internal_port = 8080

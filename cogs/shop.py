@@ -2,24 +2,10 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import json
-
-from database import get_connection
-from commands import in_faction_category
-
-# --------------------------------------------------
-# ACTIVE SHOP MENU GUARD
-# --------------------------------------------------
-
-ACTIVE_SHOP_MENUS: set[int] = set()
-
-def acquire_shop_menu(user_id: int) -> bool:
-    if user_id in ACTIVE_SHOP_MENUS:
-        return False
-    ACTIVE_SHOP_MENUS.add(user_id)
-    return True
-
-def release_shop_menu(user_id: int):
-    ACTIVE_SHOP_MENUS.discard(user_id)
+from data.fote_database import get_async_connection
+from utils.logger import log_event
+from cogs.fote import in_faction_category, can_open_menu, close_menu
+from config import CATEGORY_ERROR_MESSAGE
 
 # --------------------------------------------------
 # SHOP ITEM DESCRIPTIONS (USER-FACING)
@@ -35,7 +21,7 @@ ITEM_DESCRIPTIONS = {
         "Both players must own a Swap Ticket and confirm the exchange."
     ),
     "Money Steal": (
-        "Steal **50%** of another player’s Private Points."
+        "Steal **50%** of another player's Private Points."
     ),
     "Contract": (
         "Propose a binding agreement to another player for them to accept."
@@ -72,12 +58,13 @@ LIMITED_ITEMS = {
     "Ace Card",
 }
 
+
 # --------------------------------------------------
 # SHOP SELECT
 # --------------------------------------------------
 
 class ShopSelect(discord.ui.Select):
-    def __init__(self, items):
+    def __init__(self, bot, items):
         options = []
 
         for name, price, stock in items:
@@ -97,6 +84,7 @@ class ShopSelect(discord.ui.Select):
             max_values=1
         )
 
+        self.bot = bot
         self.items = {
             name: (price, stock)
             for name, price, stock in items
@@ -106,31 +94,30 @@ class ShopSelect(discord.ui.Select):
         item_name = self.values[0]
         price, stock = self.items[item_name]
 
-        conn = get_connection()
-        cursor = conn.cursor()
+        conn = await get_async_connection()
 
-        cursor.execute("""
+        async with conn.execute("""
             SELECT private_points, items, ace_cards
             FROM players
             WHERE player_id = ?
-        """, (interaction.user.id,))
-        row = cursor.fetchone()
+        """, (interaction.user.id,)) as cursor:
+            row = await cursor.fetchone()
 
         if not row:
-            conn.close()
-            release_shop_menu(interaction.user.id)
+            await conn.close()
             await interaction.response.send_message(
                 "You are not in a faction.",
                 ephemeral=True
             )
             return
 
-        ppts, items_json, ace_cards = row
+        ppts, items_json, _ = row
+
+        # SAFE JSON LOAD
         items_dict = json.loads(items_json) if items_json else {}
 
         if ppts < price:
-            conn.close()
-            release_shop_menu(interaction.user.id)
+            await conn.close()
             await interaction.response.send_message(
                 "You do not have enough Private Points.",
                 ephemeral=True
@@ -138,8 +125,7 @@ class ShopSelect(discord.ui.Select):
             return
 
         if stock is not None and stock <= 0:
-            conn.close()
-            release_shop_menu(interaction.user.id)
+            await conn.close()
             await interaction.response.send_message(
                 "This item is out of stock.",
                 ephemeral=True
@@ -147,7 +133,7 @@ class ShopSelect(discord.ui.Select):
             return
 
         # Deduct PPts
-        cursor.execute("""
+        await conn.execute("""
             UPDATE players
             SET private_points = private_points - ?
             WHERE player_id = ?
@@ -155,14 +141,14 @@ class ShopSelect(discord.ui.Select):
 
         # Apply item
         if item_name == "Ace Card":
-            cursor.execute("""
+            await conn.execute("""
                 UPDATE players
                 SET ace_cards = ace_cards + 1
                 WHERE player_id = ?
             """, (interaction.user.id,))
         else:
             items_dict[item_name] = items_dict.get(item_name, 0) + 1
-            cursor.execute("""
+            await conn.execute("""
                 UPDATE players
                 SET items = ?
                 WHERE player_id = ?
@@ -170,31 +156,45 @@ class ShopSelect(discord.ui.Select):
 
         # Reduce stock if limited
         if stock is not None:
-            cursor.execute("""
+            await conn.execute("""
                 UPDATE shop
                 SET stock = stock - 1
                 WHERE item_name = ?
             """, (item_name,))
 
-        conn.commit()
-        conn.close()
+        await conn.commit()
+        await conn.close()
+
+        # -------- LOG EVENT --------
+        await log_event(
+            interaction.client,
+            title="🛍️ Item Purchased",
+            description=(
+                f"**Player:** {interaction.user.mention}\n"
+                f"**Item:** {item_name}\n"
+                f"**Cost:** {price:,} PPts"
+            ),
+            color=discord.Color.gold()
+        )
+
+        close_menu("shop", interaction.user.id)
 
         await interaction.response.send_message(
             f"✅ Purchased **{item_name}** for **{price:,} PPts**.",
             ephemeral=True
         )
 
-        release_shop_menu(interaction.user.id)
-
 
 class ShopView(discord.ui.View):
-    def __init__(self, items, user_id: int):
+    def __init__(self, bot, items, user_id):
         super().__init__(timeout=180)
+        self.bot = bot
         self.user_id = user_id
-        self.add_item(ShopSelect(items))
+        self.add_item(ShopSelect(bot, items))
 
     async def on_timeout(self):
-        release_shop_menu(self.user_id)
+        close_menu("shop", self.user_id)
+
 
 # --------------------------------------------------
 # SHOP COG
@@ -211,27 +211,28 @@ class Shop(commands.Cog):
 
         if not in_faction_category(interaction):
             await interaction.response.send_message(
-                "This command can only be used inside faction channels.",
+                CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            close_menu("shop", interaction.user.id)
             return
 
-        if not acquire_shop_menu(interaction.user.id):
+        if not can_open_menu("shop", interaction.user.id):
             await interaction.response.send_message(
-                "❌ You already have the shop open.",
+                "❌ You already have the shop menu open.",
                 ephemeral=True
             )
             return
 
-        conn = get_connection()
-        cursor = conn.cursor()
+        conn = await get_async_connection()
 
-        cursor.execute("""
+        async with conn.execute("""
             SELECT item_name, price, stock
             FROM shop
-        """)
-        items = cursor.fetchall()
-        conn.close()
+        """) as cursor:
+            items = await cursor.fetchall()
+        
+        await conn.close()
 
         embed = discord.Embed(
             title="Faction Shop",
@@ -256,7 +257,7 @@ class Shop(commands.Cog):
 
         await interaction.response.send_message(
             embed=embed,
-            view=ShopView(items, interaction.user.id)
+            view=ShopView(self.bot, items, interaction.user.id)
         )
 
     # ---------------- RESTOCK ----------------
@@ -274,23 +275,17 @@ class Shop(commands.Cog):
             for i in LIMITED_ITEMS
         ]
     )
+    @app_commands.checks.has_permissions(administrator=True)
     async def restock(
         self,
         interaction: discord.Interaction,
         item: app_commands.Choice[str],
         amount: int
     ):
-
-        if not interaction.user.guild_permissions.administrator:
-            await interaction.response.send_message(
-                "You must be an **Administrator** to use this command.",
-                ephemeral=True
-            )
-            return
-
+        # ----- CATEGORY CHECK -----
         if not in_faction_category(interaction):
             await interaction.response.send_message(
-                "This command can only be used inside faction channels.",
+                CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
             return
@@ -302,17 +297,16 @@ class Shop(commands.Cog):
             )
             return
 
-        conn = get_connection()
-        cursor = conn.cursor()
+        conn = await get_async_connection()
 
-        cursor.execute("""
+        await conn.execute("""
             UPDATE shop
             SET stock = stock + ?
             WHERE item_name = ?
         """, (amount, item.value))
 
-        conn.commit()
-        conn.close()
+        await conn.commit()
+        await conn.close()
 
         verb = "added to" if amount > 0 else "removed from"
 
@@ -326,6 +320,15 @@ class Shop(commands.Cog):
             ),
             ephemeral=True
         )
+
+# =============== COG SETUP ===============
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        """
+        This runs when the cog is loaded
+        """
+        print("🏪 Shop cog loaded successfully!")
 
 
 async def setup(bot: commands.Bot):
