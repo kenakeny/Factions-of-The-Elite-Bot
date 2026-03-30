@@ -79,16 +79,21 @@ async def on_ready():
     #     print(f'❌ Failed to clear commands: {e}', flush=True)
     # # # END TEMPORARY CODE
 
-    # Sync slash commands with Discord
+        # Sync slash commands with Discord
     try:
         if GUILD_ID:
             guild = discord.Object(id=GUILD_ID)
-            bot.tree.copy_global_to(guild=guild)
+
+            # Clear old commands to prevent duplicates
+            bot.tree.clear_commands(guild=guild)
+
+            # Sync fresh commands
             synced = await bot.tree.sync(guild=guild)
             print(f'🔄 Synced {len(synced)} command(s) to guild', flush=True)
         else:
             synced = await bot.tree.sync()
             print(f'🔄 Synced {len(synced)} command(s) globally', flush=True)
+
     except Exception as e:
         print(f'❌ Failed to sync commands: {e}', flush=True)
         traceback.print_exc()
