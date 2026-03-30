@@ -64,7 +64,7 @@ async def on_ready():
     print("Connected guilds:", [g.id for g in bot.guilds])
     print(f"✅ Logged in as {bot.user}", flush=True)
     print(f"📊 Bot is in {len(bot.guilds)} guild(s)")
-    
+    '''
     # # # TEMPORARY CODE TO CLEAR OLD COMMANDS, ONLY USE WHEN CLEARING OLD COMMANDS
     # try:
     #     if GUILD_ID:
@@ -83,9 +83,8 @@ async def on_ready():
     try:
         if GUILD_ID:
             guild = discord.Object(id=GUILD_ID)
-
             # Clear old commands to prevent duplicates
-            bot.tree.clear_commands(guild=guild)
+            #bot.tree.clear_commands(guild=guild)
 
             # Sync fresh commands
             synced = await bot.tree.sync(guild=guild)
@@ -97,6 +96,7 @@ async def on_ready():
     except Exception as e:
         print(f'❌ Failed to sync commands: {e}', flush=True)
         traceback.print_exc()
+        '''
 
 # ===== GLOBAL ERROR HANDLER =====
 
