@@ -12,8 +12,8 @@ import traceback
 from dotenv import load_dotenv
 import aiohttp
 from aiohttp import web
-from data import fote_database
-from data import gacha_database
+from data_utils import fote_database
+from data_utils import gacha_database
 import config
 
 # ===== LOGGING SETUP =====
