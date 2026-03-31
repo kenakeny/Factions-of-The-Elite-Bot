@@ -214,9 +214,11 @@ class GachaCog(commands.Cog):
             star_power = 0
         
         star_display = format_star_display(star_power, STAR_EMOJI, STAR_POWER_PER_STAR, MAX_STARS)
-        # Calculate scaling points delta
-        new_scaling = int(float(char_data.get('scaling_points', 0) or 0)) if char_data else 0
-        scaling_gained = new_scaling - old_scaling
+        # Calculate scaling points delta based on stars earned
+        old_stars = int(pre_char_data.get('stars', 0)) if pre_char_data else 0
+        new_stars = int(char_data.get('stars', 0)) if char_data else 0
+        stars_earned = new_stars - old_stars
+        scaling_gained = stars_earned * SCALING_PER_STAR
         
         
         # Merge user's collection stats into character for display
