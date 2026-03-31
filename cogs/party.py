@@ -13,7 +13,7 @@ from discord.ext import commands
 import io
 from PIL import Image
 import json
-from data import gacha_database as gacha_db
+from data_utils import gacha_database as gacha_db
 from difflib import get_close_matches
 from cogs.fote import can_open_menu, close_menu, in_faction_category
 from cogs.battles import (
@@ -52,7 +52,7 @@ from cogs.gauntlet import (
     should_use_ephemeral_party_panel,
     should_use_ephemeral_training_battle,
 )
-from data.fote_database import get_async_connection
+from data_utils.fote_database import get_async_connection
 from utils.gacha_utils import generate_party_card_image, calculate_support_bonus, format_star_display, construct_stat_table
 from utils.battle_utils import (
     apply_training_gain_and_persist,

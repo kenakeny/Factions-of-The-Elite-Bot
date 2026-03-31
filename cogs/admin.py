@@ -10,12 +10,12 @@ from discord import app_commands
 from discord.ext import commands
 import json
 from cogs.fote import in_faction_category
-from data.fote_database import get_connection
+from data_utils.fote_database import get_connection
 from utils.logger import log_event
 from utils.autocomplete import character_name_autocomplete
 from utils.gacha_utils import format_star_display, clear_all_render_caches
-from data import fote_database as fote_db
-from data import gacha_database as gacha_db
+from data_utils import fote_database as fote_db
+from data_utils import gacha_database as gacha_db
 
 from config import (
     CATEGORY_ERROR_MESSAGE,

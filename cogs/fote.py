@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 import json
-from data.fote_database import get_async_connection, initialize_player_parties
+from data_utils.fote_database import get_async_connection, initialize_player_parties
 from utils.logger import log_event
 
 from config import (

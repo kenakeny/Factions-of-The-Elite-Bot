@@ -7,7 +7,7 @@ import random
 import json
 import copy
 from typing import List, Dict, Any, Optional, TYPE_CHECKING
-from data.gacha_database import get_type_info, get_move_by_id, get_move_by_name
+from data_utils.gacha_database import get_type_info, get_move_by_id, get_move_by_name
 import inspect
 from effects.ability_effects import AbilityFactory
 from effects.move_effects import EffectFactory
@@ -766,7 +766,7 @@ async def apply_training_gain_and_persist(
     )
 
     try:
-        from data.fote_database import get_async_connection
+        from data_utils.fote_database import get_async_connection
 
         conn = await get_async_connection()
         try:
@@ -883,7 +883,7 @@ async def refresh_training_seed_character_and_member(
 
     if isinstance(party_slot, int) and party_slot > 0:
         try:
-            from data.fote_database import get_async_connection
+            from data_utils.fote_database import get_async_connection
 
             conn = await get_async_connection()
             try:
@@ -912,7 +912,7 @@ async def refresh_training_seed_character_and_member(
             pass
 
     try:
-        from data import gacha_database as gacha_db
+        from data_utils import gacha_database as gacha_db
 
         all_chars = await gacha_db.get_all_characters()
         refreshed_character = next(
@@ -934,8 +934,8 @@ async def build_training_battle_setup_payload(
     member: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Build move/type/ability setup payload used to initialize a training battle view."""
-    from data import gacha_database as gacha_db
-    from data.fote_database import get_character_equipped_moves
+    from data_utils import gacha_database as gacha_db
+    from data_utils.fote_database import get_character_equipped_moves
 
     char_id = int(character.get("id", 0) or 0)
     type_ids = await gacha_db.get_character_type_ids(char_id)

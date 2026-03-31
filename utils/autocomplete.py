@@ -6,8 +6,8 @@ Shared autocomplete helpers for bot commands
 import re
 import discord
 from discord import app_commands
-from data import fote_database as fote_db
-from data import gacha_database as gacha_db
+from data_utils import fote_database as fote_db
+from data_utils import gacha_database as gacha_db
 
 
 async def banner_autocomplete(

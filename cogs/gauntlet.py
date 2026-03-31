@@ -20,8 +20,8 @@ from config import (
     GAUNTLET_REWARDS,
 )
 from cogs.fote import in_faction_category
-from data import fote_database as fote_db
-from data.fote_database import (
+from data_utils import fote_database as fote_db
+from data_utils.fote_database import (
     clear_gauntlet_runtime_state,
     get_async_connection,
     load_gauntlet_runtime_state,

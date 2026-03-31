@@ -2,7 +2,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import json
-from data.fote_database import get_async_connection
+from data_utils.fote_database import get_async_connection
 from utils.logger import log_event
 from cogs.fote import in_faction_category, can_open_menu, close_menu
 from config import CATEGORY_ERROR_MESSAGE

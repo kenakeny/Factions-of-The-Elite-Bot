@@ -7,7 +7,7 @@ Status effects are applied by move effects and persist across turns.
 
 import random
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from config import STATUS_MULTIPLIERS
 
 class BaseStatus(ABC):

@@ -61,7 +61,7 @@ import copy
 from typing import List, Dict, Any, Optional, TYPE_CHECKING
 from . import status_effects
 from config import STAT_NAME_MAP
-from data.gacha_database import get_type_info, get_tag_name_to_id_map
+from data_utils.gacha_database import get_type_info, get_tag_name_to_id_map
 
 if TYPE_CHECKING:
 	from utils.battle_utils import BattleState

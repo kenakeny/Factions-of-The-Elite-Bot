@@ -25,9 +25,9 @@ from config import (
 from effects.ability_effects import AbilityFactory
 from effects.hazard_effects import HazardFactory
 from effects.move_effects import format_switch_log_line
-from data import gacha_database as gacha_db
-from data import fote_database as fote_db
-from data.fote_database import (
+from data_utils import gacha_database as gacha_db
+from data_utils import fote_database as fote_db
+from data_utils.fote_database import (
     get_async_connection,
     get_character_equipped_moves,
     update_pvp_battle_stats,

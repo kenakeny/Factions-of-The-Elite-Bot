@@ -13,8 +13,8 @@ from typing import Optional
 from datetime import datetime, timezone
 from utils.logger import log_event
 from cogs.fote import in_faction_category
-from data import gacha_database as gacha_db
-from data import fote_database as fote_db
+from data_utils import gacha_database as gacha_db
+from data_utils import fote_database as fote_db
 from utils import autocomplete
 from utils.gacha_utils import format_star_display, construct_stat_table
 

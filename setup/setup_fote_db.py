@@ -4,7 +4,7 @@ Run this once to initialize the FOTE database and add sample data
 Usage: python -m setup.setup_fote_db
 """
 
-from data.fote_database import init_fote_db, FOTE_DB
+from data_utils.fote_database import init_fote_db, FOTE_DB
 
 def seed_factions(faction_data: list[tuple]):
     """
@@ -12,7 +12,7 @@ def seed_factions(faction_data: list[tuple]):
     (faction_name, role_id, channel_id)
     """
 
-    from data.fote_database import get_connection
+    from data_utils.fote_database import get_connection
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -37,7 +37,7 @@ def seed_factions(faction_data: list[tuple]):
     conn.close()
 
 def seed_shop_items():
-    from data.fote_database import get_connection
+    from data_utils.fote_database import get_connection
     conn = get_connection()
     cursor = conn.cursor()
 
