@@ -1,6 +1,9 @@
 # Environment variables
 .env
 
+# Sensitive Data
+data/
+
 # Python
 __pycache__/
 *.py[cod]

@@ -652,7 +652,7 @@ async def add_to_collection(user_id: int, character_id: int, banner_id: Optional
     New format: {"char_id": {"pulls": 1, "star_power": 100, "stars": 1, ...}, ...}
     """
     from config import STAR_POWER_PER_RARITY, STAR_POWER_PER_STAR, MAX_STARS, SCALING_PER_STAR
-    from data import gacha_database as gacha_db
+    from management import gacha_database as gacha_db
     
     async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
         await db.execute("PRAGMA journal_mode=WAL")
@@ -863,7 +863,7 @@ async def update_character_stats(user_id: int, character_id: int, stat_updates: 
 
         # If stars is being updated, recalculate moveslots
         if 'stars' in stat_updates:
-            from data import gacha_database as gacha_db
+            from management import gacha_database as gacha_db
             character_types = await gacha_db.get_character_types(character_id)
             type_count = len(character_types) if character_types else 1
             new_stars = collection[char_id_str].get('stars', 0)
@@ -1443,7 +1443,7 @@ async def validate_character_moveslot_loadout(user_id: int, character_id: int, m
     3. At least one move per character type is present
     4. Non-type-required moves are either basic or character-specific
     """
-    from data import gacha_database as gacha_db
+    from management import gacha_database as gacha_db
     
     errors = []
     

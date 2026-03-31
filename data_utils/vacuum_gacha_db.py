@@ -6,7 +6,7 @@ Usage: python -m utils.vacuum_gacha_db
 
 import sqlite3
 import os
-from data.gacha_database import GACHA_DB
+from data_utils.gacha_database import GACHA_DB
 
 
 def get_all_tables(conn):

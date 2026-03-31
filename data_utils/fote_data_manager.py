@@ -12,8 +12,8 @@ Refer to it when needed.
 """
 
 import sqlite3
-from typing import Optional, Dict, Any, List
-from data.fote_database import FOTE_DB
+from typing import Dict, Any
+from data_utils.fote_database import FOTE_DB
 
 def add_faction(faction: Dict[str, Any]) -> int:
     """Add a new faction to the database. Returns the new faction's ID."""

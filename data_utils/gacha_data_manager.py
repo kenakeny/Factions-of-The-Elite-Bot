@@ -15,7 +15,7 @@ Refer to it when needed.
 import sqlite3
 import json
 from typing import Optional, Dict, Any, List
-from data.gacha_database import GACHA_DB, _enforce_moveslots_minimum
+from data_utils.gacha_database import GACHA_DB, _enforce_moveslots_minimum
 from config import SERIES_LIST
 
 
