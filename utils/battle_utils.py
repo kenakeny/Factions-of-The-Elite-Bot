@@ -761,6 +761,20 @@ async def apply_training_gain_and_persist(
     db_base_stat = int(gain_payload.get("db_base_stat", 0) or 0)
     current_party_scaling_points = int(gain_payload.get("current_party_scaling_points", 0) or 0)
 
+    # Safety guard: do not apply gain if scaling points are insufficient.
+    if current_party_scaling_points < scaling_cost:
+        return {
+            "stat": stat,
+            "stat_display": gain_payload.get("stat_display", STAT_NAME_MAP.get(stat, stat.title())),
+            "base_gain": int(gain_payload.get("base_gain", 0) or 0),
+            "scaling": int(gain_payload.get("scaling", 0) or 0),
+            "gain": 0,
+            "refund": 0,
+            "cap_hit": False,
+            "scaling_cost": scaling_cost,
+            "insufficient_scaling": True,
+        }
+
     party_member[stat] = int(gain_payload.get("new_party_stat", party_member.get(stat, db_base_stat)) or 0)
     party_member["scaling_points"] = int(
         gain_payload.get("new_party_scaling_points", party_member.get("scaling_points", 0)) or 0

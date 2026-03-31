@@ -59,6 +59,7 @@ from utils.battle_utils import (
     bootstrap_training_turn_zero_effects,
     build_training_battle_setup_payload,
     build_training_battle_runtime_state,
+    calculate_training_gain,
     can_character_act,
     refresh_training_seed_character_and_member,
     resolve_training_battle_outcome_payload,
@@ -3375,6 +3376,25 @@ class StatTrainingView(discord.ui.View):
 
         if not self.selected_stat or not self.selected_difficulty:
             await interaction.response.send_message("❌ Select both stat and difficulty first.", ephemeral=True)
+            return
+
+        # Prevent battle start if the party member cannot pay the scaling cost.
+        gain_preview = calculate_training_gain(
+            selected_stat=self.selected_stat,
+            selected_difficulty=self.selected_difficulty,
+            source_character=self.character,
+            party_member=self.member,
+        )
+        required_scaling = int(gain_preview.get("scaling_cost", 0) or 0)
+        current_scaling = int(gain_preview.get("current_party_scaling_points", 0) or 0)
+        if current_scaling < required_scaling:
+            await interaction.response.send_message(
+                (
+                    "❌ Not enough Scaling Points for this training difficulty. "
+                    f"Need {required_scaling}, but you only have {current_scaling}."
+                ),
+                ephemeral=True,
+            )
             return
 
         lock_name = "training_battle"
