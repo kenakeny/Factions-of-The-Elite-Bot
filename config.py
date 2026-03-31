@@ -94,8 +94,9 @@ PULL_RATES = {
     4: 5,   # SSR: 5% chance
 }
 
-# Cost for a single roll (in currency)
-ROLL_COST = 1000
+# Cost for gacha commands (in currency)
+SPIN_COST = 1200
+MULTI_SPIN_COST = 10000
 
 # Rarity emoji for display
 # This is to represent the rarity of a card
@@ -197,6 +198,13 @@ TRAINING_DIFFICULTY_BUFFS = {
     "easy": {"other": 0, "trained": 0},
     "medium": {"other": 10, "trained": 20},
     "hard": {"other": 20, "trained": 40}
+}
+
+# Base stat gains per training difficulty (multiplied by character's {stat}_scaling)
+TRAINING_STAT_GAINS = {
+    "easy": 1,      # Easy: +1 base (e.g., 1 × 2 = +2 with 2 scaling)
+    "medium": 5,    # Medium: +5 base (e.g., 5 × 2 = +10 with 2 scaling)
+    "hard": 10      # Hard: +10 base (e.g., 10 × 2 = +20 with 2 scaling)
 }
 
 # DAMAGE CYCLE MAPPING

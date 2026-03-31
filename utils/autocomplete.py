@@ -138,21 +138,14 @@ async def pity_character_autocomplete(
 async def character_name_autocomplete(
     interaction: discord.Interaction, current: str
 ) -> list[app_commands.Choice[str]]:
-    """Autocomplete for view-character (SP visible only if user already owns at least one SP)."""
+    """Autocomplete for view-character (includes all rarities, including SP)."""
     all_chars = await gacha_db.get_all_characters()
-
-    user_inventory = await fote_db.get_user_inventory(interaction.user.id)
-    owned_ids = set(user_inventory)
-    user_owns_sp = any(c["id"] in owned_ids and c.get("rarity") == 5 for c in all_chars)
-
-    if not user_owns_sp:
-        all_chars = [c for c in all_chars if c.get("rarity") != 5]
 
     return _filter_characters_for_autocomplete(
         all_chars,
         current,
         exclude_sp=False,
-        allow_sp_filter=user_owns_sp,
+        allow_sp_filter=True,
         return_value_type="name",
     )
 

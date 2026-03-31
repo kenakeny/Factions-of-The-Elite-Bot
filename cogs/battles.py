@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Literal, cast
 import re
 import json
 from config import (
+    CATEGORY_ERROR_MESSAGE,
     DIFFICULTY_NAME_MAP,
     MAX_ACTIVE_BUFFS,
     MAX_STARS,
@@ -22,6 +23,7 @@ from config import (
     STAT_NAME_MAP,
     STATUS_NAME_MAP,
 )
+from cogs.fote import in_faction_category, ensure_not_faction_chat_channel
 from effects.ability_effects import AbilityFactory
 from effects.hazard_effects import HazardFactory
 from effects.move_effects import format_switch_log_line
@@ -31,6 +33,7 @@ from data_utils.fote_database import (
     get_async_connection,
     get_character_equipped_moves,
     update_pvp_battle_stats,
+    update_gauntlet_battle_stats,
     add_gauntlet_points,
 )
 from cogs.gauntlet import (
@@ -376,16 +379,18 @@ def build_training_battle_end_embed(
         color=discord.Color.magenta(),
     )
 
+    sections: list[str] = []
+
     results_text = "**Results:**\n"
     results_text += f"**Winner** - {winner_name}\n"
     results_text += f"**Loser** - {loser_name}"
-    embed.add_field(name="", value=results_text, inline=False)
+    sections.append(results_text)
 
     if rematch_ready:
         rematch_text = "**Rematch?**\n"
         rematch_text += f"{winner_name} - {'✅' if rematch_ready.get(winner_name.lower(), False) else '❌'}\n"
         rematch_text += f"{loser_name} - {'✅' if rematch_ready.get(loser_name.lower(), False) else '❌'}"
-        embed.add_field(name="", value=rematch_text, inline=False)
+        sections.append(rematch_text)
 
     is_training_battle = str(battle_mode).strip().lower() == "training"
     training_stat_display = STAT_NAME_MAP.get(selected_stat, str(selected_stat).title())
@@ -405,7 +410,9 @@ def build_training_battle_end_embed(
         outcome_text = ""
 
     if outcome_text:
-        embed.add_field(name="", value=outcome_text, inline=False)
+        sections.append(outcome_text)
+
+    embed.description = "\n\n".join(section for section in sections if section)
 
     embed.set_footer(text="Choose what to do next.")
     return embed
@@ -4580,6 +4587,15 @@ class OneVOneBattleView(discord.ui.View):
                 return
 
             try:
+                await update_gauntlet_battle_stats(
+                    winner_user_id=winner_user_id,
+                    loser_user_id=loser_user_id,
+                    winner_kos=winner_kos_dealt,
+                    loser_kos=loser_kos_dealt,
+                    winner_defeats=loser_kos_dealt,
+                    loser_defeats=winner_kos_dealt,
+                )
+
                 winner_delta, loser_delta = await calculate_gauntlet_point_delta(
                     winner_user_id=winner_user_id,
                     loser_user_id=loser_user_id,
@@ -4667,7 +4683,9 @@ class OneVOneBattleView(discord.ui.View):
             rematch_text = "**Rematch?**\n"
             rematch_text += f"{self.challenger_name} - {'✅' if bool(rematch_ready.get(self.challenger_user_id, False)) else '❌'}\n"
             rematch_text += f"{self.challengee_name} - {'✅' if bool(rematch_ready.get(self.challengee_user_id, False)) else '❌'}"
-            embed.add_field(name="", value=rematch_text, inline=False)
+
+            existing_desc = str(embed.description or "").strip()
+            embed.description = f"{existing_desc}\n\n{rematch_text}" if existing_desc else rematch_text
 
         return embed
 
@@ -7051,6 +7069,15 @@ class BattlesCog(commands.Cog):
         format: Literal["1v1", "singles", "doubles"],
         user: discord.User | None = None,
     ):
+        if not in_faction_category(interaction):
+            await interaction.response.send_message(
+                CATEGORY_ERROR_MESSAGE,
+                ephemeral=True
+            )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
+
         challenger = interaction.user
         if user is not None and user.id == challenger.id:
             await interaction.response.send_message("❌ You can't challenge yourself.", ephemeral=True)

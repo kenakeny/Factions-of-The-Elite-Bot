@@ -10,7 +10,7 @@ import aiosqlite
 import os
 import json
 from typing import Optional, List, Dict, Any
-from config import DB_DIRECTORY, ROLL_COST, PULL_RATES
+from config import DB_DIRECTORY, SPIN_COST, PULL_RATES
 
 
 # ===== DATABASE PATH =====
@@ -335,7 +335,7 @@ async def calculate_pity_cost(banner_id: int, target_rarity: int) -> int:
     """
     Calculate the cost (in currency) needed to guarantee a character of a specific rarity.
     
-    Formula: ROLL_COST * (number of chars of that rarity in banner) / (pull rate %)
+    Formula: SPIN_COST * (number of chars of that rarity in banner) / (pull rate %)
     """
     # Get all character IDs in the banner
     banner_char_ids = await get_banner_characters(banner_id)
@@ -361,8 +361,8 @@ async def calculate_pity_cost(banner_id: int, target_rarity: int) -> int:
     if pull_rate == 0:
         return 0
     
-    # Calculate: cost = ROLL_COST * (count / pull_rate) * 10
-    pity_cost = int(ROLL_COST * (count_of_rarity / pull_rate) * 10)
+    # Calculate: cost = SPIN_COST * (count / pull_rate) * 10
+    pity_cost = int(SPIN_COST * (count_of_rarity / pull_rate) * 10)
     
     return pity_cost
 

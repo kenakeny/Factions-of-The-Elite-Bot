@@ -681,6 +681,7 @@ async def add_to_collection(user_id: int, character_id: int, banner_id: Optional
         
         rarity = character.get('rarity', 1)
         star_power_gain = STAR_POWER_PER_RARITY.get(rarity, 100)
+        base_scaling = int(float(character.get('scaling_points', 0) or 0))
         
         max_power = MAX_STARS * STAR_POWER_PER_STAR
 
@@ -698,8 +699,8 @@ async def add_to_collection(user_id: int, character_id: int, banner_id: Optional
                 MAX_STARS
             )
             char_data['stars'] = new_stars
-            # Scaling: 1 point per star level
-            char_data['scaling_points'] = float(new_stars)
+            # Scaling points are base character scaling plus star-based scaling bonus.
+            char_data['scaling_points'] = base_scaling + int(round(new_stars * SCALING_PER_STAR))
             # Item slot unlock at star level 5
             if new_stars >= 5:
                 char_data['has_item_slot'] = 1
@@ -743,7 +744,7 @@ async def add_to_collection(user_id: int, character_id: int, banner_id: Optional
                 'manipulation': character.get('manipulation', 10),
                 'adaptability': character.get('adaptability', 10),
                 'initiative': character.get('initiative', 10),
-                'scaling_points': float(new_stars),
+                'scaling_points': base_scaling + int(round(new_stars * SCALING_PER_STAR)),
                 'moves': [],
                 'moveslots': type_count + 1 + bonus_moveslots,
                 'ability': ability,
@@ -1034,6 +1035,17 @@ def _empty_mode_stats() -> Dict[str, Any]:
     }
 
 
+def _empty_gauntlet_stats() -> Dict[str, Any]:
+    return {
+        "wins": 0,
+        "losses": 0,
+        "win_loss_ratio": 0.0,
+        "kos": 0,
+        "defeats": 0,
+        "ko_defeat_ratio": 0.0,
+    }
+
+
 def _compute_overall_mode_stats(pvp_payload: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """Compute overall PvP metrics as the average of 1v1/singles/doubles buckets."""
     buckets = [
@@ -1092,6 +1104,22 @@ def _ensure_gacha_stats_payload(raw: Any) -> Dict[str, Any]:
 
     normalized_pvp["overall"] = _compute_overall_mode_stats(normalized_pvp)
     payload["pvp"] = normalized_pvp
+
+    gauntlet_payload = payload.get("gauntlet")
+    if not isinstance(gauntlet_payload, dict):
+        gauntlet_payload = {}
+    gauntlet_wins = _safe_int(gauntlet_payload.get("wins", 0))
+    gauntlet_losses = _safe_int(gauntlet_payload.get("losses", 0))
+    gauntlet_kos = _safe_int(gauntlet_payload.get("kos", 0))
+    gauntlet_defeats = _safe_int(gauntlet_payload.get("defeats", 0))
+    payload["gauntlet"] = {
+        "wins": gauntlet_wins,
+        "losses": gauntlet_losses,
+        "win_loss_ratio": _safe_ratio(gauntlet_wins, gauntlet_losses),
+        "kos": gauntlet_kos,
+        "defeats": gauntlet_defeats,
+        "ko_defeat_ratio": _safe_ratio(gauntlet_kos, gauntlet_defeats),
+    }
     return payload
 
 
@@ -1115,6 +1143,25 @@ def _apply_pvp_mode_delta(
     mode_stats["win_loss_ratio"] = _safe_ratio(mode_stats["wins"], mode_stats["losses"])
     mode_stats["ko_defeat_ratio"] = _safe_ratio(mode_stats["kos"], mode_stats["defeats"])
     stats_payload["pvp"]["overall"] = _compute_overall_mode_stats(stats_payload["pvp"])
+
+
+def _apply_gauntlet_delta(
+    stats_payload: Dict[str, Any],
+    *,
+    wins_delta: int = 0,
+    losses_delta: int = 0,
+    kos_delta: int = 0,
+    defeats_delta: int = 0,
+) -> None:
+    stats_payload = _ensure_gacha_stats_payload(stats_payload)
+    gauntlet_stats = stats_payload.setdefault("gauntlet", _empty_gauntlet_stats())
+
+    gauntlet_stats["wins"] = _safe_int(gauntlet_stats.get("wins", 0)) + _safe_int(wins_delta)
+    gauntlet_stats["losses"] = _safe_int(gauntlet_stats.get("losses", 0)) + _safe_int(losses_delta)
+    gauntlet_stats["kos"] = _safe_int(gauntlet_stats.get("kos", 0)) + _safe_int(kos_delta)
+    gauntlet_stats["defeats"] = _safe_int(gauntlet_stats.get("defeats", 0)) + _safe_int(defeats_delta)
+    gauntlet_stats["win_loss_ratio"] = _safe_ratio(gauntlet_stats["wins"], gauntlet_stats["losses"])
+    gauntlet_stats["ko_defeat_ratio"] = _safe_ratio(gauntlet_stats["kos"], gauntlet_stats["defeats"])
 
 
 async def update_pvp_battle_stats(
@@ -1235,6 +1282,69 @@ async def update_pvp_battle_stats(
                 (_dump_gacha_stats_json(faction_stats), faction_name),
             )
 
+        await db.commit()
+        return True
+
+
+async def update_gauntlet_battle_stats(
+    *,
+    winner_user_id: int,
+    loser_user_id: int,
+    winner_kos: int = 0,
+    loser_kos: int = 0,
+    winner_defeats: int = 0,
+    loser_defeats: int = 0,
+) -> bool:
+    """Persist gauntlet-only battle outcome totals for players."""
+    async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+
+        async def _fetch_player_stats(user_id: int) -> Optional[Any]:
+            async with db.execute(
+                "SELECT player_gacha_stats FROM players WHERE player_id = ?",
+                (user_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return row[0] if row else None
+
+        winner_raw = await _fetch_player_stats(winner_user_id)
+        loser_raw = await _fetch_player_stats(loser_user_id)
+        if winner_raw is None or loser_raw is None:
+            return False
+
+        try:
+            winner_stats_payload = json.loads(winner_raw) if winner_raw else {}
+        except (json.JSONDecodeError, TypeError):
+            winner_stats_payload = {}
+        try:
+            loser_stats_payload = json.loads(loser_raw) if loser_raw else {}
+        except (json.JSONDecodeError, TypeError):
+            loser_stats_payload = {}
+
+        winner_stats = _ensure_gacha_stats_payload(winner_stats_payload)
+        loser_stats = _ensure_gacha_stats_payload(loser_stats_payload)
+
+        _apply_gauntlet_delta(
+            winner_stats,
+            wins_delta=1,
+            kos_delta=winner_kos,
+            defeats_delta=winner_defeats,
+        )
+        _apply_gauntlet_delta(
+            loser_stats,
+            losses_delta=1,
+            kos_delta=loser_kos,
+            defeats_delta=loser_defeats,
+        )
+
+        await db.execute(
+            "UPDATE players SET player_gacha_stats = ? WHERE player_id = ?",
+            (_dump_gacha_stats_json(winner_stats), winner_user_id),
+        )
+        await db.execute(
+            "UPDATE players SET player_gacha_stats = ? WHERE player_id = ?",
+            (_dump_gacha_stats_json(loser_stats), loser_user_id),
+        )
         await db.commit()
         return True
 

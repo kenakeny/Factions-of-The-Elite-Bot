@@ -3,7 +3,6 @@ Gacha Cog
 Contains all gacha-related commands and features
 Features: character rolls, inventory management, banner system
 """
-# Test push
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -12,7 +11,7 @@ import json
 from typing import Optional
 from datetime import datetime, timezone
 from utils.logger import log_event
-from cogs.fote import in_faction_category
+from cogs.fote import in_faction_category, ensure_not_faction_chat_channel
 from data_utils import gacha_database as gacha_db
 from data_utils import fote_database as fote_db
 from utils import autocomplete
@@ -22,7 +21,8 @@ from config import (
     CATEGORY_ERROR_MESSAGE,
     FACTION_ICONS,
     PULL_RATES,
-    ROLL_COST,
+    SPIN_COST,
+    MULTI_SPIN_COST,
     RARITY_EMOJI,
     RARITY_EMOJI_IMAGE,
     STAR_EMOJI,
@@ -106,9 +106,11 @@ class GachaCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
         user_id = str(interaction.user.id)
         roll_count = 1
-        total_cost = ROLL_COST * roll_count
+        total_cost = SPIN_COST * roll_count
         
         # Check both currencies
         stardust = await fote_db.get_stardust(user_id)
@@ -197,7 +199,7 @@ class GachaCog(commands.Cog):
         # Update stats
         await fote_db.update_gacha_stats(user_id, 1, pity_drops=1 if pity_claimed else 0)
         # Calculate scaling points gained
-        old_scaling = pre_char_data.get('scaling_points', 0) if pre_char_data else 0
+        old_scaling = int(float(pre_char_data.get('scaling_points', 0) or 0)) if pre_char_data else 0
 
 
         # Build star display from the updated collection entry
@@ -213,7 +215,7 @@ class GachaCog(commands.Cog):
         
         star_display = format_star_display(star_power, STAR_EMOJI, STAR_POWER_PER_STAR, MAX_STARS)
         # Calculate scaling points delta
-        new_scaling = char_data.get('scaling_points', 0) if char_data else 0
+        new_scaling = int(float(char_data.get('scaling_points', 0) or 0)) if char_data else 0
         scaling_gained = new_scaling - old_scaling
         
         
@@ -307,9 +309,11 @@ class GachaCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
         user_id = str(interaction.user.id)
         roll_count = 10
-        total_cost = ROLL_COST * roll_count
+        total_cost = MULTI_SPIN_COST
         
         # Check both currencies
         stardust = await fote_db.get_stardust(user_id)
@@ -487,6 +491,8 @@ class GachaCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
         user_id = str(interaction.user.id)
         
         # Check if freebie is available
@@ -569,7 +575,7 @@ class GachaCog(commands.Cog):
         # Update stats
         await fote_db.update_gacha_stats(user_id, 1, pity_drops=1 if pity_claimed else 0)
         # Calculate scaling points gained
-        old_scaling = pre_char_data.get('scaling_points', 0) if pre_char_data else 0
+        old_scaling = int(float(pre_char_data.get('scaling_points', 0) or 0)) if pre_char_data else 0
 
         # Build star display from the updated collection entry
         char_data = await fote_db.get_character_data(user_id, character['id'])
@@ -584,7 +590,7 @@ class GachaCog(commands.Cog):
         
         star_display = format_star_display(star_power, STAR_EMOJI, STAR_POWER_PER_STAR, MAX_STARS)
         # Calculate scaling points delta
-        new_scaling = char_data.get('scaling_points', 0) if char_data else 0
+        new_scaling = int(float(char_data.get('scaling_points', 0) or 0)) if char_data else 0
         scaling_gained = new_scaling - old_scaling
         
         # Merge user's collection stats into character for display
@@ -674,6 +680,8 @@ class GachaCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
         
         # Use provided user or default to interaction user
@@ -1162,8 +1170,8 @@ class GachaCog(commands.Cog):
                 if description_lines:
                     embed.description = "\n".join(description_lines)
                 
-                # Stats using the construct stat table function (no rounding, show decimals)
-                stats_table = construct_stat_table(character, show_gain=False, round_scaling=False)
+                # Stats using the construct stat table function with integer scaling values.
+                stats_table = construct_stat_table(character, show_gain=False, round_scaling=True)
                 embed.add_field(
                     name="Stats",
                     value=f"```prolog\n{stats_table}```",
@@ -1204,6 +1212,8 @@ class GachaCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
         
         # Defer the response to avoid timeout
@@ -1252,7 +1262,7 @@ class GachaCog(commands.Cog):
         ability_list = await gacha_db.get_character_ability(character['id'])
         
         # Build compact stats table with dynamic column widths (show_gain=False for view-character)
-        stats_table = construct_stat_table(character, show_gain=False, round_scaling=False)
+        stats_table = construct_stat_table(character, show_gain=False, round_scaling=True)
 
         embed = discord.Embed(
             title=f"{RARITY_EMOJI[character['rarity']]} {character['name']}{star_display}",
@@ -1344,16 +1354,16 @@ class GachaCog(commands.Cog):
                 remaining_stars = MAX_STARS - current_stars
 
                 # Current scaling already includes scaling from current stars
-                current_scaling = max_character.get('scaling_points', 0)
+                current_scaling = int(float(max_character.get('scaling_points', 0) or 0))
                 # Add only the remaining scaling points to reach max
-                additional_scaling = remaining_stars * SCALING_PER_STAR
+                additional_scaling = int(round(remaining_stars * SCALING_PER_STAR))
                 max_scaling_total = current_scaling + additional_scaling
                 max_character['scaling_points'] = max_scaling_total
                 max_character['scaling_points_gained'] = 0
                 
                 # Build the max stats table (show_gain=False to not display the gain)
                 max_stats_table = construct_stat_table(
-                    max_character, show_gain=False, round_scaling=False
+                    max_character, show_gain=False, round_scaling=True
                 )
                 star_display = STAR_EMOJI[5] * 5
                 # Get tags, types, moveslots
@@ -1444,6 +1454,8 @@ class GachaCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
         banners = await gacha_db.get_active_banners()
         
@@ -1600,7 +1612,7 @@ class GachaCog(commands.Cog):
                 inline=False
             )
         
-        embed.set_footer(text=f"Roll cost: {ROLL_COST} PPts or Stardust | Use /spin to roll")
+        embed.set_footer(text=f"Spin: {SPIN_COST} | Multispin: {MULTI_SPIN_COST} PPts or Stardust")
         
         view = BannerSelect(banners)
         await interaction.response.send_message(embed=embed, view=view)
@@ -1624,6 +1636,8 @@ class GachaCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
         user_id = str(interaction.user.id)
 
@@ -1733,6 +1747,8 @@ class GachaCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
         user_id = str(interaction.user.id)
 
         # Fetch pity data
@@ -1795,6 +1811,8 @@ class GachaCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
         
         # Check if booster role is configured
@@ -1939,7 +1957,7 @@ class GachaCog(commands.Cog):
                     embed.description = "\n".join(info_lines)
                 
                 # Stats table
-                stats_table = construct_stat_table(character, show_gain=False, round_scaling=False)
+                stats_table = construct_stat_table(character, show_gain=False, round_scaling=True)
                 embed.add_field(
                     name="Stats",
                     value=f"```prolog\n{stats_table}```",
@@ -1982,6 +2000,8 @@ class GachaCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
 
         # If name is provided, show only that move with no pagination buttons.
@@ -2353,6 +2373,8 @@ class GachaCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
 
         user_id = str(interaction.user.id)
         inventory = await fote_db.get_user_inventory(user_id)
@@ -2483,12 +2505,14 @@ class GachaCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
 
-        async def _fetch_player_stats(target_user_id: str) -> tuple[Optional[str], Optional[str], dict]:
+        async def _fetch_player_stats(target_user_id: str) -> tuple[Optional[str], Optional[str], dict, int]:
             conn = await fote_db.get_async_connection()
             try:
                 async with conn.execute(
-                    "SELECT username, faction, player_gacha_stats FROM players WHERE player_id = ?",
+                    "SELECT username, faction, player_gacha_stats, gauntlet_points FROM players WHERE player_id = ?",
                     (target_user_id,),
                 ) as cursor:
                     row = await cursor.fetchone()
@@ -2496,7 +2520,7 @@ class GachaCog(commands.Cog):
                 await conn.close()
 
             if not row:
-                return None, None, {}
+                return None, None, {}, 0
 
             username = row[0]
             faction_name = row[1]
@@ -2505,7 +2529,8 @@ class GachaCog(commands.Cog):
                 parsed = json.loads(raw_stats) if raw_stats else {}
             except (json.JSONDecodeError, TypeError):
                 parsed = {}
-            return username, faction_name, parsed if isinstance(parsed, dict) else {}
+            gauntlet_points = _safe_int(row[3])
+            return username, faction_name, parsed if isinstance(parsed, dict) else {}, gauntlet_points
 
         async def _fetch_faction_stats(target_faction_name: str) -> tuple[Optional[str], dict]:
             conn = await fote_db.get_async_connection()
@@ -2546,24 +2571,28 @@ class GachaCog(commands.Cog):
                 _mode_stats(stats_payload, mode)
                 for mode in base_modes
             ]
-            count = len(base_stats)
-            if count <= 0:
+            if not base_stats:
                 return {
-                    "wins": 0.0,
-                    "losses": 0.0,
+                    "wins": 0,
+                    "losses": 0,
                     "win_loss_ratio": 0.0,
-                    "kos": 0.0,
-                    "defeats": 0.0,
+                    "kos": 0,
+                    "defeats": 0,
                     "ko_defeat_ratio": 0.0,
                 }
 
+            total_wins = sum(_safe_int(item.get("wins", 0)) for item in base_stats)
+            total_losses = sum(_safe_int(item.get("losses", 0)) for item in base_stats)
+            total_kos = sum(_safe_int(item.get("kos", 0)) for item in base_stats)
+            total_defeats = sum(_safe_int(item.get("defeats", 0)) for item in base_stats)
+
             return {
-                "wins": round(sum(float(item.get("wins", 0.0)) for item in base_stats) / count, 2),
-                "losses": round(sum(float(item.get("losses", 0.0)) for item in base_stats) / count, 2),
-                "win_loss_ratio": round(sum(float(item.get("win_loss_ratio", 0.0)) for item in base_stats) / count, 2),
-                "kos": round(sum(float(item.get("kos", 0.0)) for item in base_stats) / count, 2),
-                "defeats": round(sum(float(item.get("defeats", 0.0)) for item in base_stats) / count, 2),
-                "ko_defeat_ratio": round(sum(float(item.get("ko_defeat_ratio", 0.0)) for item in base_stats) / count, 2),
+                "wins": total_wins,
+                "losses": total_losses,
+                "win_loss_ratio": round((total_wins / total_losses) if total_losses > 0 else float(total_wins), 2),
+                "kos": total_kos,
+                "defeats": total_defeats,
+                "ko_defeat_ratio": round((total_kos / total_defeats) if total_defeats > 0 else float(total_kos), 2),
             }
 
         def _mode_stats(stats_payload: dict, mode: str) -> dict:
@@ -2576,10 +2605,10 @@ class GachaCog(commands.Cog):
             if not isinstance(bucket, dict):
                 bucket = {}
             if mode == "overall":
-                wins = round(_safe_float(bucket.get("wins", 0.0)), 2)
-                losses = round(_safe_float(bucket.get("losses", 0.0)), 2)
-                kos = round(_safe_float(bucket.get("kos", 0.0)), 2)
-                defeats = round(_safe_float(bucket.get("defeats", 0.0)), 2)
+                wins = _safe_int(bucket.get("wins", 0))
+                losses = _safe_int(bucket.get("losses", 0))
+                kos = _safe_int(bucket.get("kos", 0))
+                defeats = _safe_int(bucket.get("defeats", 0))
             else:
                 wins = _safe_int(bucket.get("wins", 0))
                 losses = _safe_int(bucket.get("losses", 0))
@@ -2596,18 +2625,51 @@ class GachaCog(commands.Cog):
                 "ko_defeat_ratio": round(kd, 2),
             }
 
+        def _gauntlet_stats(stats_payload: dict) -> dict:
+            if not isinstance(stats_payload, dict):
+                return {
+                    "wins": 0,
+                    "losses": 0,
+                    "win_loss_ratio": 0.0,
+                    "kos": 0,
+                    "defeats": 0,
+                    "ko_defeat_ratio": 0.0,
+                }
+
+            bucket = stats_payload.get("gauntlet")
+            if not isinstance(bucket, dict):
+                bucket = {}
+
+            wins = _safe_int(bucket.get("wins", 0))
+            losses = _safe_int(bucket.get("losses", 0))
+            kos = _safe_int(bucket.get("kos", 0))
+            defeats = _safe_int(bucket.get("defeats", 0))
+
+            wl = _safe_float(bucket.get("win_loss_ratio", (wins / losses if losses > 0 else float(wins))))
+            kd = _safe_float(bucket.get("ko_defeat_ratio", (kos / defeats if defeats > 0 else float(kos))))
+
+            return {
+                "wins": wins,
+                "losses": losses,
+                "win_loss_ratio": round(wl, 2),
+                "kos": kos,
+                "defeats": defeats,
+                "ko_defeat_ratio": round(kd, 2),
+            }
+
         target_scope = "user"
         resolved_name = ""
         resolved_faction_name: str | None = None
         thumbnail_url: str | None = None
         stats_payload: dict = {}
+        lifetime_gauntlet_points: int | None = None
 
         # Hierarchy: user > faction > self
         if user is not None:
             target_scope = "user"
             resolved_name = user.display_name
             thumbnail_url = str(user.display_avatar.url)
-            db_username, db_faction, stats_payload = await _fetch_player_stats(str(user.id))
+            db_username, db_faction, stats_payload, lifetime_gauntlet_points = await _fetch_player_stats(str(user.id))
             if db_username is None:
                 await interaction.response.send_message(
                     f"❌ No player record found for {user.mention}.",
@@ -2637,7 +2699,7 @@ class GachaCog(commands.Cog):
             target_scope = "user"
             resolved_name = interaction.user.display_name
             thumbnail_url = str(interaction.user.display_avatar.url)
-            db_username, db_faction, stats_payload = await _fetch_player_stats(str(interaction.user.id))
+            db_username, db_faction, stats_payload, lifetime_gauntlet_points = await _fetch_player_stats(str(interaction.user.id))
             if db_username is None:
                 await interaction.response.send_message(
                     "❌ You don't have a player record yet.",
@@ -2683,8 +2745,6 @@ class GachaCog(commands.Cog):
                     label = "Overall" if mode == "overall" else ("1v1" if mode == "1v1" else mode.title())
 
                     def _fmt_metric(metric_value: object) -> str:
-                        if mode == "overall":
-                            return f"{_safe_float(metric_value):.2f}"
                         return str(_safe_int(metric_value))
 
                     value = "\n".join(
@@ -2706,7 +2766,17 @@ class GachaCog(commands.Cog):
                     title=f"{page_titles[2]} • {resolved_name}",
                     color=discord.Color.magenta(),
                 )
-                embed.add_field(name="Status", value="Coming soon.", inline=False)
+
+                gauntlet = _gauntlet_stats(stats_payload)
+                embed.add_field(name="Wins", value=f"**{gauntlet['wins']}**", inline=True)
+                embed.add_field(name="Losses", value=f"**{gauntlet['losses']}**", inline=True)
+                embed.add_field(name="Win/Loss Ratio", value=f"**{gauntlet['win_loss_ratio']:.2f}**", inline=True)
+                embed.add_field(name="KOs", value=f"**{gauntlet['kos']}**", inline=True)
+                embed.add_field(name="Defeats", value=f"**{gauntlet['defeats']}**", inline=True)
+                embed.add_field(name="KO/Defeat Ratio", value=f"**{gauntlet['ko_defeat_ratio']:.2f}**", inline=True)
+
+                gp_value = str(lifetime_gauntlet_points) if lifetime_gauntlet_points is not None else "N/A"
+                embed.add_field(name="Lifetime Gauntlet Points", value=f"**{gp_value}**", inline=False)
                 return embed
 
             def build_embed(self) -> discord.Embed:

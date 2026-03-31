@@ -15,7 +15,7 @@ from PIL import Image
 import json
 from data_utils import gacha_database as gacha_db
 from difflib import get_close_matches
-from cogs.fote import can_open_menu, close_menu, in_faction_category
+from cogs.fote import can_open_menu, close_menu, in_faction_category, ensure_not_faction_chat_channel
 from cogs.battles import (
     ActionCharacterSelectionView,
     AttackSelectionView,
@@ -4948,6 +4948,8 @@ class PartyCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
 
         # If no user specified, default to the command user
         target_user = user if user else interaction.user
@@ -4992,6 +4994,8 @@ class PartyCog(commands.Cog):
                 ephemeral=True
             )
             return
+        if not await ensure_not_faction_chat_channel(interaction):
+            return
 
         if slot is None:
             active_slot = await self._find_active_party_slot(interaction.user.id)
@@ -5023,6 +5027,8 @@ class PartyCog(commands.Cog):
                 CATEGORY_ERROR_MESSAGE,
                 ephemeral=True
             )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
 
         conn = await get_async_connection()

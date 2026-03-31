@@ -34,6 +34,47 @@ def in_faction_category(interaction: discord.Interaction) -> bool:
         and channel.category_id == FACTION_CATEGORY_ID
     )
 
+
+def is_not_faction_chat_channel(interaction: discord.Interaction) -> bool:
+    channel = interaction.channel
+    return (
+        channel is not None
+        and channel.id != FACTION_CHAT_CHANNEL_ID
+    )
+
+
+async def ensure_not_faction_chat_channel(interaction: discord.Interaction) -> bool:
+    """Allow command usage everywhere except the configured faction chat channel.
+
+    Returns True when allowed, False when blocked (and logs the blocked attempt).
+    """
+    if is_not_faction_chat_channel(interaction):
+        return True
+
+    block_message = "❌ This command cannot be used in the faction chat channel."
+    if interaction.response.is_done():
+        await interaction.followup.send(block_message, ephemeral=True)
+    else:
+        await interaction.response.send_message(block_message, ephemeral=True)
+
+    channel = interaction.channel
+    channel_value = channel.mention if channel and hasattr(channel, "mention") else str(FACTION_CHAT_CHANNEL_ID)
+    command_name = interaction.command.qualified_name if interaction.command else "unknown"
+
+    await log_event(
+        bot=interaction.client,
+        title="Faction Chat Command Blocked",
+        description=f"{interaction.user.mention} attempted to run a blocked command.",
+        color=discord.Color.orange(),
+        fields=[
+            {"name": "Command", "value": f"/{command_name}", "inline": True},
+            {"name": "Channel", "value": channel_value, "inline": True},
+            {"name": "Rule", "value": "Blocked in FACTION_CHAT_CHANNEL_ID", "inline": False},
+        ],
+    )
+
+    return False
+
 # -------------------------------------------------------
 # ACTIVE MENU TRACKER - PREVENTS DUPLICATE MENUS
 # -------------------------------------------------------

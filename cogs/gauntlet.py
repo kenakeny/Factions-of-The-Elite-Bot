@@ -19,7 +19,7 @@ from config import (
     GAUNTLET_POINTS,
     GAUNTLET_REWARDS,
 )
-from cogs.fote import in_faction_category
+from cogs.fote import in_faction_category, ensure_not_faction_chat_channel
 from data_utils import fote_database as fote_db
 from data_utils.fote_database import (
     clear_gauntlet_runtime_state,
@@ -1173,7 +1173,12 @@ class GauntletCog(commands.Cog):
         global _active_gauntlet_event
 
         if not in_faction_category(interaction):
-            await interaction.response.send_message(CATEGORY_ERROR_MESSAGE, ephemeral=True)
+            await interaction.response.send_message(
+                CATEGORY_ERROR_MESSAGE,
+                ephemeral=True
+            )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
 
         if registration_limit <= 1:
@@ -1238,7 +1243,12 @@ class GauntletCog(commands.Cog):
     @app_commands.command(name="gauntlet-register", description="Register for the current active Gauntlet")
     async def gauntlet_register_command(self, interaction: discord.Interaction) -> None:
         if not in_faction_category(interaction):
-            await interaction.response.send_message(CATEGORY_ERROR_MESSAGE, ephemeral=True)
+            await interaction.response.send_message(
+                CATEGORY_ERROR_MESSAGE,
+                ephemeral=True
+            )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
 
         state = get_active_gauntlet_event()
@@ -1286,7 +1296,12 @@ class GauntletCog(commands.Cog):
     @app_commands.command(name="gauntlet-party", description="Manage your Gauntlet Party")
     async def gauntlet_party_command(self, interaction: discord.Interaction) -> None:
         if not in_faction_category(interaction):
-            await interaction.response.send_message(CATEGORY_ERROR_MESSAGE, ephemeral=True)
+            await interaction.response.send_message(
+                CATEGORY_ERROR_MESSAGE,
+                ephemeral=True
+            )
+            return
+        if not await ensure_not_faction_chat_channel(interaction):
             return
 
         bot = cast(commands.Bot, interaction.client)
