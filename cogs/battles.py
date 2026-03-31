@@ -1227,8 +1227,8 @@ class TrainingBattleEndView(discord.ui.View):
     async def save_logs(self, interaction: discord.Interaction, button: discord.ui.Button):
         """Save battle logs (anyone can use this)."""
         await interaction.response.defer(ephemeral=True)
-        if hasattr(self.battle_view, "_remember_participant_interaction"):
-            self.battle_view._remember_participant_interaction(interaction)
+        if hasattr(self.training_battle_view, "_remember_participant_interaction"):
+            self.training_battle_view._remember_participant_interaction(interaction)
         await self.training_battle_view.send_logs_to_user(interaction)
 
 class OneVOneBattleEndView(discord.ui.View):
