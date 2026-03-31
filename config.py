@@ -4,7 +4,7 @@ Contains all bot settings, IDs, images, and game parameters
 """
 
 # ===== DATABASE DIRECTORY =====
-DB_DIRECTORY = "data"
+DB_DIRECTORY = "/data"
 
 # ===== DISCORD IDS =====
 FACTION_JOIN_CHANNEL_ID = 1453308831831560395
