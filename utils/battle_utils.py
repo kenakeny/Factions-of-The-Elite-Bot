@@ -1,6 +1,6 @@
 """
 Battle Utilities
-Contains utility functions and constants for battle systems
+Contains utility functions and constants for battle systems.
 """
 
 import random
