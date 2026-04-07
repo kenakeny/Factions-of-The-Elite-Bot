@@ -3028,59 +3028,6 @@ class CharacterNavigationView(discord.ui.View):
         types = await gacha_db.get_character_types(character['id'])
         if types:
             description_lines.append(_format_wrapped_metadata_line("Types", types))
-
-        # Moveslots + current moveset should reflect this party member snapshot.
-        moveslots_value = character.get("moveslots", 1)
-        if isinstance(member, dict):
-            moveslots_value = member.get("moveslots", moveslots_value)
-        description_lines.append(f"**Moveslots:** {moveslots_value}")
-
-        display_moves: list[str] = []
-        member_moves = member.get("moves", []) if isinstance(member, dict) else []
-        if member_moves:
-            unique_moves = await gacha_db.get_character_specific_moves(int(character['id']))
-            all_basic_moves = await gacha_db.get_basic_moves()
-            all_moves = [*unique_moves, *all_basic_moves]
-
-            move_by_id: dict[int, dict[str, Any]] = {}
-            for move in all_moves:
-                if not isinstance(move, dict):
-                    continue
-                move_id_raw = move.get("id")
-                try:
-                    move_id = int(move_id_raw)
-                except (TypeError, ValueError):
-                    continue
-                move_by_id[move_id] = move
-
-            move_by_name = {
-                str(move.get("name")): move
-                for move in all_moves
-                if isinstance(move, dict) and move.get("name")
-            }
-
-            for member_move in member_moves:
-                move_name = None
-                if isinstance(member_move, int):
-                    move_data = move_by_id.get(member_move)
-                    move_name = move_data.get("name") if isinstance(move_data, dict) else None
-                elif isinstance(member_move, str):
-                    move_data = None
-                    if member_move.strip().isdigit():
-                        move_data = move_by_id.get(int(member_move.strip()))
-                    if not isinstance(move_data, dict):
-                        move_data = move_by_name.get(member_move)
-                    move_name = move_data.get("name") if isinstance(move_data, dict) else member_move
-
-                if isinstance(move_name, str) and move_name.strip():
-                    display_moves.append(move_name.strip())
-
-        if display_moves:
-            description_lines.append("**Current Moveset:**")
-            for move_name in display_moves:
-                description_lines.append(f"• {move_name}")
-        else:
-            description_lines.append("**Current Moveset:** None")
         
         # Moveslots - check collection for user's upgrades
         moveslots = character.get('moveslots', 1)  # Base from gacha_db
@@ -3647,6 +3594,62 @@ class StatTrainingView(discord.ui.View):
         description_lines = []
         description_lines.append("**Training Selection**")
         description_lines.append("Select both a stat to train and difficulty to train at in order to proceed.")
+        description_lines.append("")
+
+        # Character metadata for training context.
+        types = await gacha_db.get_character_types(self.character['id'])
+        if types:
+            description_lines.append(_format_wrapped_metadata_line("Types", types))
+
+        moveslots_value = self.character.get('moveslots', 1)
+        if isinstance(self.member, dict):
+            moveslots_value = self.member.get('moveslots', moveslots_value)
+        description_lines.append(f"**Moveslots:** {moveslots_value}")
+
+        member_moves = self.member.get('moves', []) if isinstance(self.member, dict) else []
+        display_moves: list[str] = []
+        if member_moves:
+            unique_moves = await gacha_db.get_character_specific_moves(int(self.character['id']))
+            all_basic_moves = await gacha_db.get_basic_moves()
+            all_moves = [*unique_moves, *all_basic_moves]
+
+            move_by_id: dict[int, dict[str, Any]] = {}
+            move_by_name: dict[str, dict[str, Any]] = {}
+            for move in all_moves:
+                if not isinstance(move, dict):
+                    continue
+                raw_id = move.get("id")
+                move_name = move.get("name")
+                try:
+                    if raw_id is not None:
+                        move_by_id[int(raw_id)] = move
+                except (TypeError, ValueError):
+                    pass
+                if isinstance(move_name, str) and move_name.strip():
+                    move_by_name[move_name] = move
+
+            for member_move in member_moves:
+                resolved_name: str | None = None
+                if isinstance(member_move, int):
+                    move_data = move_by_id.get(member_move)
+                    resolved_name = move_data.get("name") if isinstance(move_data, dict) else None
+                elif isinstance(member_move, str):
+                    move_data = None
+                    if member_move.strip().isdigit():
+                        move_data = move_by_id.get(int(member_move.strip()))
+                    if not isinstance(move_data, dict):
+                        move_data = move_by_name.get(member_move)
+                    resolved_name = move_data.get("name") if isinstance(move_data, dict) else member_move
+
+                if isinstance(resolved_name, str) and resolved_name.strip():
+                    display_moves.append(resolved_name.strip())
+
+        if display_moves:
+            description_lines.append("\n**Current Moveset**")
+            for move_name in display_moves:
+                description_lines.append(f"• {move_name}")
+        else:
+            description_lines.append("\n**Current Moveset**\nNo moves equipped")
         
         embed = discord.Embed(
             title=f"{RARITY_EMOJI.get(rarity_key, '')} {name_value} - Stat Train",

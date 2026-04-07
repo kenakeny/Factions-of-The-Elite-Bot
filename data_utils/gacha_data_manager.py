@@ -9,7 +9,7 @@ ALWAYS comment out.
 then copy the ID.
 - Each usage is detailed, and organized, you can use CTRL + F to find example usage. 
 Refer to it when needed.
-- Run script with python -m utils.gacha_data_manager
+- Run script with python -m data_utils.gacha_data_manager
 """
 
 import sqlite3
@@ -626,6 +626,8 @@ if __name__ == "__main__":
 
     team_tag = add_tag({"tag_id": 28, "tag_name": "Team"})
 
+    expelled_tag = add_tag({"tag_id": 29, "tag_name": "Expelled"})
+
     # ---------- UPDATING TAGS ----------
     """
     Example: (REQUIRES UNCOMMENTING THE ORIGINAL TAG ID)
@@ -899,7 +901,7 @@ if __name__ == "__main__":
         "initiative": 18,
         "initiative_scaling": 2,
         "scaling_points": 45,
-        "tags": "3,7,18,20,25",
+        "tags": "3,7,18,20,25,29",
         "types": "8",
         "moveslots": 2,
         "unique_moves": None,
@@ -939,7 +941,7 @@ if __name__ == "__main__":
     })
 
     amikura_character = add_character({
-        "name": "Mako Amikura",
+        "name": "Amikura Mako",
         "rarity": 1,
         "home_series": SERIES_LIST[1],
         "hp": 25,
@@ -986,7 +988,7 @@ if __name__ == "__main__":
         "initiative": 19,
         "initiative_scaling": 1,
         "scaling_points": 35,
-        "tags": "2,7,14,22",
+        "tags": "2,7,14,22,29",
         "types": "4,15,9,7",
         "moveslots": 5,
         "unique_moves": "62",
@@ -1026,7 +1028,7 @@ if __name__ == "__main__":
     })
 
     atsuomi_character = add_character({
-        "name": "Ayanokoji Atsuomi",
+        "name": "Ayanokouji Atsuomi",
         "rarity": 4,
         "home_series": SERIES_LIST[1],
         "hp": 83,
@@ -1044,7 +1046,7 @@ if __name__ == "__main__":
         "initiative": 109,
         "initiative_scaling": 2,
         "scaling_points": 35,
-        "tags": "5,6,10,19,21,27",
+        "tags": "5,6,10,19,21,21",
         "types": "15,12,7,13",
         "moveslots": 5,
         "unique_moves": "64",
@@ -1142,7 +1144,7 @@ if __name__ == "__main__":
     })
 
     fuka_character = add_character({
-        "name": "Kiryuin Fuka",
+        "name": "Kiryuuin Fuuka",
         "rarity": 4,
         "home_series": SERIES_LIST[1],
         "hp": 94,
@@ -1171,7 +1173,7 @@ if __name__ == "__main__":
     })
 
     haruka_character = add_character({
-        "name": "Hasabe Haruka",
+        "name": "Hasebe Haruka",
         "rarity": 2,
         "home_series": SERIES_LIST[1],
         "hp": 69,
@@ -1218,7 +1220,7 @@ if __name__ == "__main__":
         "initiative": 29,
         "initiative_scaling": 2,
         "scaling_points": 50,
-        "tags": "4,6,16,20,25",
+        "tags": "4,6,16,20,25,29",
         "types": "13",
         "moveslots": 2,
         "unique_moves": None,
@@ -1229,7 +1231,7 @@ if __name__ == "__main__":
     })
 
     hayato_character = add_character({
-        "name": "Kito Hayato",
+        "name": "Kitou Hayato",
         "rarity": 2,
         "home_series": SERIES_LIST[1],
         "hp": 67,
@@ -1421,7 +1423,7 @@ if __name__ == "__main__":
         "initiative": 29,
         "initiative_scaling": 1,
         "scaling_points": 50,
-        "tags": "2,6,19,23,27",
+        "tags": "2,6,8,19,23,27",
         "types": "12,5",
         "moveslots": 3,
         "unique_moves": None,
@@ -1508,7 +1510,7 @@ if __name__ == "__main__":
         "initiative": 51,
         "initiative_scaling": 2,
         "scaling_points": 45,
-        "tags": "5,6,10,11,21,26",
+        "tags": "5,6,10,11,21,26,29",
         "types": "1",
         "moveslots": 2,
         "unique_moves": None,
@@ -1548,7 +1550,7 @@ if __name__ == "__main__":
     })
 
     kazuomi_character = add_character({
-        "name": "Hosen Kazuomi",
+        "name": "Housen Kazuomi",
         "rarity": 2,
         "home_series": SERIES_LIST[1],
         "hp": 69,
@@ -1606,7 +1608,7 @@ if __name__ == "__main__":
     })
 
     ken_character = add_character({
-        "name": "Sudo Ken",
+        "name": "Sudou Ken",
         "rarity": 3,
         "home_series": SERIES_LIST[1],
         "hp": 82,
@@ -1664,7 +1666,7 @@ if __name__ == "__main__":
     })
 
     kikyo_character = add_character({
-        "name": "Kushida Kikyo",
+        "name": "Kushida Kikyou",
         "rarity": 3,
         "home_series": SERIES_LIST[1],
         "hp": 76,
@@ -1682,7 +1684,7 @@ if __name__ == "__main__":
         "initiative": 64,
         "initiative_scaling": 1,
         "scaling_points": 40,
-        "tags": "3,7,19,20,25",
+        "tags": "3,7,19,20,25,27",
         "types": "7,12,13",
         "moveslots": 4,
         "unique_moves": "72",
@@ -1693,7 +1695,7 @@ if __name__ == "__main__":
     })
 
     kiyotaka_character = add_character({
-        "name": "Ayanokoji Kiyotaka",
+        "name": "Ayanokouji Kiyotaka",
         "rarity": 4,
         "home_series": SERIES_LIST[1],
         "hp": 93,
@@ -1722,7 +1724,7 @@ if __name__ == "__main__":
     }) 
 
     kohei_character = add_character({
-        "name": "Katsuragi Kohei",
+        "name": "Katsuragi Kouhei",
         "rarity": 3,
         "home_series": SERIES_LIST[1],
         "hp": 74,
@@ -1751,7 +1753,7 @@ if __name__ == "__main__":
     })
 
     kyo_character = add_character({
-        "name": "Ishigami Kyo",
+        "name": "Ishigami Kyou",
         "rarity": 2,
         "home_series": SERIES_LIST[1],
         "hp": 66,
@@ -1809,7 +1811,7 @@ if __name__ == "__main__":
     })
 
     masayoshi_character = add_character({
-        "name": "Masayoshi Hashimoto",
+        "name": "Hashimoto Masayoshi",
         "rarity": 2,
         "home_series": SERIES_LIST[1],
         "hp": 66,
@@ -1856,7 +1858,7 @@ if __name__ == "__main__":
         "initiative": 42,
         "initiative_scaling": 1,
         "scaling_points": 45,
-        "tags": "2,7,12,22",
+        "tags": "2,7,12,22,29",
         "types": "14,12",
         "moveslots": 3,
         "unique_moves": None,
@@ -1896,7 +1898,7 @@ if __name__ == "__main__":
     })
 
     mei_yu_character = add_character({
-        "name": "Mei-Yu Wang",
+        "name": "Wang Mei-Yu",
         "rarity": 1,
         "home_series": SERIES_LIST[1],
         "hp": 46,
@@ -2059,7 +2061,7 @@ if __name__ == "__main__":
         "initiative": 43,
         "initiative_scaling": 2,
         "scaling_points": 45,
-        "tags": "5,6,10,14,27",
+        "tags": "5,6,10,14,21",
         "types": "13,5",
         "moveslots": 3,
         "unique_moves": None,
@@ -2128,7 +2130,7 @@ if __name__ == "__main__":
     })
 
     rokosuke_character = add_character({
-        "name": "Rokosuke Koenji",
+        "name": "Kouenji Rokusuke",
         "rarity": 3,
         "home_series": SERIES_LIST[1],
         "hp": 87,
@@ -2157,7 +2159,7 @@ if __name__ == "__main__":
     })
 
     ryoko_character = add_character({
-        "name": "Nishikawa Ryoko",
+        "name": "Nishikawa Ryouko",
         "rarity": 3,
         "home_series": SERIES_LIST[1],
         "hp": 74,
@@ -2186,7 +2188,7 @@ if __name__ == "__main__":
     })
 
     ryuji_character = add_character({
-        "name": "Kanzaki Ryuji",
+        "name": "Kanzaki Ryuuji",
         "rarity": 2,
         "home_series": SERIES_LIST[1],
         "hp": 50,
@@ -2320,7 +2322,7 @@ if __name__ == "__main__":
         "initiative": 38,
         "initiative_scaling": 2,
         "scaling_points": 50,
-        "tags": "4,7,19,24",
+        "tags": "4,7,19,24,29",
         "types": "14",
         "moveslots": 2,
         "unique_moves": None,
@@ -2331,7 +2333,7 @@ if __name__ == "__main__":
     })
 
     shiro_character = add_character({
-        "name": "Shiro",
+        "name": "Shirou",
         "rarity": 3,
         "home_series": SERIES_LIST[1],
         "hp": 68,
@@ -2407,7 +2409,7 @@ if __name__ == "__main__":
         "initiative": 80,
         "initiative_scaling": 1,
         "scaling_points": 40,
-        "tags": "4,6,9,15,20,23,27",
+        "tags": "4,6,9,15,20,23,26,27,29",
         "types": "12,15,7",
         "moveslots": 4,
         "unique_moves": "83",
@@ -2465,7 +2467,7 @@ if __name__ == "__main__":
         "initiative": 77,
         "initiative_scaling": 1,
         "scaling_points": 40,
-        "tags": "5,6,10,14,21,26",
+        "tags": "5,6,10,14,21,26,29",
         "types": "1,3,15",
         "moveslots": 4,
         "unique_moves": "84",
@@ -2494,7 +2496,7 @@ if __name__ == "__main__":
         "initiative": 15,
         "initiative_scaling": 3,
         "scaling_points": 50,
-        "tags": "1,6,10,12,21",
+        "tags": "1,6,10,12,21,22",
         "types": "13,5",
         "moveslots": 3,
         "unique_moves": None,
@@ -2523,7 +2525,7 @@ if __name__ == "__main__":
         "initiative": 48,
         "initiative_scaling": 1,
         "scaling_points": 40,
-        "tags": "4,7,9,17,20,25",
+        "tags": "4,7,9,17,20,25,27",
         "types": "9,13,11",
         "moveslots": 4,
         "unique_moves": "85",
@@ -2534,7 +2536,7 @@ if __name__ == "__main__":
     })
 
     utomiya_character = add_character({
-        "name": "Riku Utomiya",
+        "name": "Utomiya Riku",
         "rarity": 1,
         "home_series": SERIES_LIST[1],
         "hp": 47,
@@ -2581,7 +2583,7 @@ if __name__ == "__main__":
         "initiative": 29,
         "initiative_scaling": 1,
         "scaling_points": 50,
-        "tags": "1,6,16,22",
+        "tags": "1,6,16,22,29",
         "types": "13",
         "moveslots": 2,
         "unique_moves": None,
@@ -2639,7 +2641,7 @@ if __name__ == "__main__":
         "initiative": 98,
         "initiative_scaling": 1,
         "scaling_points": 30,
-        "tags": "5,6,11,20,25",
+        "tags": "5,6,11,20,25,29",
         "types": "13,4,9,10",
         "moveslots": 5,
         "unique_moves": "90",
@@ -2757,7 +2759,7 @@ if __name__ == "__main__":
         "power": 120,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user attacks the target with great power. This also lowers the users physical stat by 30%.",
+        "description": "The user attacks the target with great power. This also lowers the user's physical stat by 30%.",
         "tags": "basic, attack, debuff",
         "effects": '[{"type": "stat_boost", "stat": "physical", "amount": -0.3, "targets": ["self"]}]',
         "is_character_specific": False
@@ -2770,7 +2772,7 @@ if __name__ == "__main__":
         "power": 80,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user attacks the target with three sharp kicks in succession. This move has a 50% chance to lower the targets physical stat by 30%. This move has a 30% chance to flinch the target.",
+        "description": "The user attacks the target with three sharp kicks in succession. This move has a 50% chance to lower the target's physical stat by 30%. This move has a 30% chance to flinch the target.",
         "tags": "basic, attack, status, debuff",
         "effects": '[{"type": "stat_boost", "stat": "physical", "amount": -0.3, "targets": ["target"], "chance": 0.5}, {"type": "status", "status": "flinch", "targets": ["target"], "chance": 0.3}]',
         "is_character_specific": False
@@ -3238,7 +3240,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user snarls angerly at the target. This moves hits all enemies on the field.",
+        "description": "The user snarls angrily at the target. This move hits all enemies on the field.",
         "tags": "basic, attack, aoe",
         "effects": '[{"type": "aoe", "targets": ["enemies"]}]',
         "is_character_specific": False
@@ -3316,7 +3318,7 @@ if __name__ == "__main__":
         "power": None,
         "accuracy": None,
         "cooldown": 4,
-        "description": "The user sets up collateral assets, halfing all damage done to the user and their allies, and increasing the user and their allies manipulation stats by 50% for 5 turns.",
+        "description": "The user sets up collateral assets, halving all damage done to the user and their allies, and increasing the user and their allies manipulation stats by 50% for 5 turns.",
         "tags": "basic, buff, aoe, protect",
         "effects": '[{"type": "stat_boost", "stat": "manipulation", "amount": 0.5, "targets": ["self", "allies"], "duration": 5}, {"type": "protect", "protection": "damage_reduction", "percent": 0.5, "targets": ["self", "allies"], "duration": 5}]',
         "is_character_specific": False
@@ -3394,7 +3396,7 @@ if __name__ == "__main__":
         "power": 80,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user steels themselves for a long fight. The user's adaptabilty stat is increased by 30%.",
+        "description": "The user steels themselves for a long fight. The user's adaptability stat is increased by 30%.",
         "tags": "basic, attack, buff",
         "effects": '[{"type": "stat_boost", "stat": "adaptability", "amount": 0.3, "targets": ["self"]}]',
         "is_character_specific": False
@@ -3407,7 +3409,7 @@ if __name__ == "__main__":
         "power": 30,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user surveys the battlefield and cleans up anything they find. This move removes all hazzards on the user's field. This move raises the user's initiative stat by 30%.",
+        "description": "The user surveys the battlefield and cleans up anything they find. This move removes all hazards on the user's field. This move raises the user's initiative stat by 30%.",
         "tags": "basic, attack, hazards",
         "effects": '[{"type": "remove_hazards", "targets": ["self"]}, {"type": "stat_boost", "stat": "initiative", "amount": 0.3, "targets": ["self"]}]',
         "is_character_specific": False
@@ -3467,7 +3469,7 @@ if __name__ == "__main__":
 
     # Intuiton Move 4
     danger_preperation_move = add_move({
-        "name": "Danger Preperation",
+        "name": "Danger Preparation",
         "type_id": 14,
         "power": None,
         "accuracy": None,
@@ -3552,7 +3554,7 @@ if __name__ == "__main__":
         "power": 50,
         "accuracy": 90,
         "cooldown": 1,
-        "description": "The user attacks in tandem with their party. This move hits once for every actice non-KO'd party members. The user's social stat is increased by 10% for each time the move hit.",
+        "description": "The user attacks in tandem with their party. This move hits once for every active non-KO'd party member. The user's social stat is increased by 10% for each time the move hits.",
         "tags": "attack, buff, multihit",
         "effects": '[{"type": "multihit", "count": "active_members"}, {"type": "stat_boost", "stat": "social", "amount": {"per_hit": 0.1}, "targets": ["self"]}]',
         "is_character_specific": True
@@ -3617,7 +3619,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 1,
-        "description": "The user strikes with all the intelligence of the White Room. This moves base power is increased by 50 for every active party member with the White Room tag.",
+        "description": "The user strikes with all the intelligence of the White Room. This move's base power is increased by 50 for every active party member with the White Room tag.",
         "tags": "attack",
         "effects": '[{"type": "scaling_damage", "scale": {"per_tag": "White Room"}, "increase": 50}]',
         "is_character_specific": True
@@ -3643,7 +3645,7 @@ if __name__ == "__main__":
         "power": 120,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user attacks behind a fake persona. This move has a 30% chance to confuse the target. The target's social stat is reduced by 30%. The target's initiative stat is reduced by 30%.",
+        "description": "The user attacks behind a fake persona. This move has a 30% chance to Confuse the target. The target's social stat is reduced by 30%. The target's initiative stat is reduced by 30%.",
         "tags": "attack, status, debuff",
         "effects": '[{"type": "status", "status": "confusion", "targets": ["target"], "chance": 0.3}, {"type": "stat_boost", "stats": {"social": -0.3, "initiative": -0.3}, "targets": ["target"]}]',
         "is_character_specific": True
@@ -3669,7 +3671,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 90,
         "cooldown": 0,
-        "description": "The user unleashed a persona tailer-made for the target. When used on an enemy, it deals damage, and has a 100% chance to inflict Charm. When used on an ally, this move heals them by 50% of the user's max HP, and cures them of all status conditions.",
+        "description": "The user unleashed a persona tailor-made for the target. When used on an enemy, it deals damage, and has a 100% chance to inflict Charm. When used on an ally, this move heals them by 50% of the user's max HP, and cures them of all status conditions.",
         "tags": "attack, heal, status",
         "effects": '[{"type": "conditional_effect", "condition": "enemy", "effects": [{"type": "status", "status": "charm", "targets": ["target"]}]}, {"type": "conditional_effect", "condition": "ally", "effects": [{"type": "heal", "heal_type": "max_hp", "percent": 0.5, "targets": ["target"]}, {"type": "cure_status", "targets": ["target"]}]}]',
         "is_character_specific": True
@@ -3682,7 +3684,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 1,
-        "description": "The user strikes with all the adaptive skills of the White Room. This moves base power is increased by 50 for every active party member with the White Room tag.",
+        "description": "The user strikes with all the adaptive skills of the White Room. This move's base power is increased by 50 for every active party member with the White Room tag.",
         "tags": "attack",
         "effects": '[{"type": "scaling_damage", "scale": {"per_tag": "White Room"}, "increase": 50}]',
         "is_character_specific": True
@@ -3703,7 +3705,7 @@ if __name__ == "__main__":
 
     # Manabu Move
     kaebedon_move = add_move({
-        "name": "Kaebedon",
+        "name": "Kabedon",
         "type_id": 1,
         "power": 90,
         "accuracy": 100,
@@ -3747,7 +3749,7 @@ if __name__ == "__main__":
         "power": 50,
         "accuracy": 90,
         "cooldown": 1,
-        "description": "The user attacks in tandem with their party. This move hits once for every actice non-KO'd party members. The user's physical stat is increased by 10% for each time the move hit.",
+        "description": "The user attacks in tandem with their party. This move hits once for every active non-KO'd party member. The user's physical stat is increased by 10% for each time the move hits.",
         "tags": "attack, buff, multihit",
         "effects": '[{"type": "multihit", "count": "active_members"}, {"type": "stat_boost", "stat": "physical", "amount": {"per_hit": 0.1}, "targets": ["self"]}]',
         "is_character_specific": True
@@ -3786,7 +3788,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 1,
-        "description": "The user strikes with all the physicality of the White Room. This moves base power is increased by 50 for every active party member with the White Room tag.",
+        "description": "The user strikes with all the physicality of the White Room. This move's base power is increased by 50 for every active party member with the White Room tag.",
         "tags": "attack",
         "effects": '[{"type": "scaling_damage", "scale": {"per_tag": "White Room"}, "increase": 50}]',
         "is_character_specific": True
@@ -3812,7 +3814,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 1,
-        "description": "The user strikes with all the manipulatability of the White Room. This moves base power is increased by 50 for every active party member with the White Room tag.",
+        "description": "The user strikes with all the manipulatability of the White Room. This move's base power is increased by 50 for every active party member with the White Room tag.",
         "tags": "attack",
         "effects": '[{"type": "scaling_damage", "scale": {"per_tag": "White Room"}, "increase": 50}]',
         "is_character_specific": True
@@ -3838,7 +3840,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 0,
-        "description": "The user flips between their two personalites. Every other time this move is used, its effect changes between two options. 1: This move is Deception-type, and has a 30% chance to Confuse the target. 2: This move is Charisma-type, and has a 30% chance to Charm the target.",
+        "description": "The user flips between their two personalities. Every other time this move is used, its effect changes between two options. 1: This move is Deception-type, and has a 30% chance to Confuse the target. 2: This move is Charisma-type, and has a 30% chance to Charm the target.",
         "tags": "attack, status, type_change",
         "effects": '[{"type": "conditional_effect", "condition": "alternating", "effects": [{"type": "conditional_effect", "effects": [{"type": "type_change", "change": "move", "new_type": 12}, {"type": "status", "status": "confusion", "targets": ["target"], "chance": 0.3}]}, {"type": "conditional_effect", "effects": [{"type": "type_change", "change": "move", "new_type": 7}, {"type": "status", "status": "charm", "targets": ["target"], "chance": 0.3}]}]}]',
         "is_character_specific": True
@@ -3864,7 +3866,7 @@ if __name__ == "__main__":
         "power": 100,
         "accuracy": 100,
         "cooldown": 1,
-        "description": "The user strikes with all the social ability of the White Room. This moves base power is increased by 50 for every active party member with the White Room tag.",
+        "description": "The user strikes with all the social ability of the White Room. This move's base power is increased by 50 for every active party member with the White Room tag.",
         "tags": "attack",
         "effects": '[{"type": "scaling_damage", "scale": {"per_tag": "White Room"}, "increase": 50}]',
         "is_character_specific": True
@@ -4110,7 +4112,7 @@ if __name__ == "__main__":
 
     banner_cote = add_banner({
         "name": "Classroom of the Elite",
-        "description": "Welcome to the Classroom of the Elite! With 60 characters to pull from, this is a good banner to pull from if you want to build a wide variety of teams!",
+        "description": "Welcome to the Classroom of the Elite! With 61 characters to pull from, this is a good banner to pull from if you want to build a wide variety of teams!",
         "active": True,
         "featured": True,
         "characters": str(cote_ids)
