@@ -4259,6 +4259,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
 
         results.append({
             "actor_id": actor_id,
+            "character": attacker,
             "move": move,
             "target_id": action.get("target_id", defender.get("id", id(defender))),
             "target_ids": [target.get("id", id(target)) for target in action_targets],
@@ -5117,6 +5118,20 @@ async def _process_delayed_effects(battle_state) -> List[Dict[str, Any]]:
                 status_context={},
             )
             raw_damage = int(damage_result.get("damage", 0) or 0)
+            damage_breakdown = damage_result.get("breakdown", {}) if isinstance(damage_result, dict) else {}
+            effectiveness_reason = str(damage_breakdown.get("type_effectiveness_reason", "normal") or "normal").strip().lower()
+            try:
+                effectiveness_multiplier = float(damage_breakdown.get("type_effectiveness_multiplier", 1.0) or 1.0)
+            except (TypeError, ValueError):
+                effectiveness_multiplier = 1.0
+
+            is_immune = bool(damage_result.get("is_immune", False)) or effectiveness_reason in {
+                "immune",
+                "auto_immune",
+                "tag_immune",
+                "ability_attribute_immunity",
+                "ability_type_immunity",
+            } or abs(effectiveness_multiplier) < 1e-9
 
             parsed_source_effects = _resolve_move_effects_for_damage(source_move, context)
             bypass_types = _extract_bypass_types(parsed_source_effects)
@@ -5130,6 +5145,8 @@ async def _process_delayed_effects(battle_state) -> List[Dict[str, Any]]:
             source_target["hp"] = max(0, source_target.get("hp", 0) - max(0, mitigated_damage))
             if blocked:
                 message = f"{user_name}'s {move_name} was blocked ({block_reason})."
+            elif is_immune:
+                message = f"{move_name} had no effect on {source_target.get('name', 'target')}!"
             else:
                 message = (
                     f"**{source_target.get('name', 'Target')}** took {max(0, mitigated_damage)} damage "
@@ -5142,6 +5159,9 @@ async def _process_delayed_effects(battle_state) -> List[Dict[str, Any]]:
                 "damage": max(0, mitigated_damage),
                 "blocked": blocked,
                 "block_reason": block_reason,
+                "type_effectiveness_reason": effectiveness_reason,
+                "type_effectiveness_multiplier": effectiveness_multiplier,
+                "immune": is_immune,
                 "ko": source_target.get("hp", 0) <= 0,
                 "message": message,
             })

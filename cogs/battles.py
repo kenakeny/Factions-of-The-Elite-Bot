@@ -1942,6 +1942,7 @@ class ActionCharacterSelect(discord.ui.Select):
             if isinstance(move, dict)
         ]
         resolved_character_moves: list[dict] = []
+        resolved_moves_loaded = False
         resolve_moves = getattr(self.battle_view, "_resolve_character_moves", None)
         if callable(resolve_moves):
             try:
@@ -1950,13 +1951,26 @@ class ActionCharacterSelect(discord.ui.Select):
                     for move in (await resolve_moves(selected_character, fallback_id_prefix="act_move") or [])
                     if isinstance(move, dict)
                 ]
+                resolved_moves_loaded = True
             except Exception:
                 resolved_character_moves = []
+                resolved_moves_loaded = True
         fallback_player_moves = [
             move for move in (getattr(self.battle_view, "player_moves", []) or [])
             if isinstance(move, dict)
         ]
-        resolved_player_moves = resolved_character_moves or configured_player_moves or fallback_player_moves
+        selected_character_key = str(selected_character.get("id", id(selected_character)))
+        context_character = self.selection_view.action_character if isinstance(self.selection_view.action_character, dict) else None
+        context_character_key = str(context_character.get("id", id(context_character))) if isinstance(context_character, dict) else None
+        is_context_character = context_character_key == selected_character_key and context_character_key is not None
+
+        if resolved_moves_loaded:
+            # If we resolved this specific character and found no moves, keep it empty (AttackSelectionView will show Struggle).
+            resolved_player_moves = list(resolved_character_moves)
+        elif is_context_character:
+            resolved_player_moves = configured_player_moves or fallback_player_moves
+        else:
+            resolved_player_moves = []
 
         attack_view = AttackSelectionView(
             user_id=self.user_id,
@@ -3289,7 +3303,21 @@ class AttackSelectionView(discord.ui.View):
             keys=("switch_in_results", "field_results", "hp_turn_start_results"),
         )
 
+        def _resolve_payload_character_key(payload: dict[str, Any]) -> str | None:
+            character_payload = payload.get("character")
+            if not isinstance(character_payload, dict):
+                return None
+
+            if self.battle_state is not None and hasattr(self.battle_state, "get_character_key"):
+                try:
+                    return str(self.battle_state.get_character_key(character_payload))
+                except Exception:
+                    pass
+
+            return str(character_payload.get("id", id(character_payload)))
+
         results_by_actor: dict[str, list[dict]] = {}
+        results_by_actor_character: dict[tuple[str, str], list[dict]] = {}
         skipped_results: list[dict] = []
         for result in turn_results.get("results", []):
             if not isinstance(result, dict):
@@ -3301,6 +3329,13 @@ class AttackSelectionView(discord.ui.View):
             if actor_key not in results_by_actor:
                 results_by_actor[actor_key] = []
             results_by_actor[actor_key].append(result)
+
+            character_key = _resolve_payload_character_key(result)
+            if isinstance(character_key, str):
+                actor_character_key = (actor_key, character_key)
+                if actor_character_key not in results_by_actor_character:
+                    results_by_actor_character[actor_character_key] = []
+                results_by_actor_character[actor_character_key].append(result)
 
         for action in turn_results.get("turn_order", []):
             if not isinstance(action, dict):
@@ -3316,8 +3351,19 @@ class AttackSelectionView(discord.ui.View):
             move_name = action.get("move", {}).get("name", "Unknown")
             move_target_tokens = self._extract_move_target_tokens(action.get("move", {}))
 
+            action_character_key = _resolve_payload_character_key(action)
+            actor_character_results = (
+                results_by_actor_character.get((actor_id, action_character_key), [])
+                if isinstance(action_character_key, str)
+                else []
+            )
             actor_results = results_by_actor.get(actor_id, [])
-            result = actor_results.pop(0) if actor_results else None
+            if actor_character_results:
+                result = actor_character_results.pop(0)
+                if result in actor_results:
+                    actor_results.remove(result)
+            else:
+                result = actor_results.pop(0) if actor_results else None
 
             pre_skip = next(
                 (
@@ -3325,6 +3371,10 @@ class AttackSelectionView(discord.ui.View):
                     for skipped in skipped_results
                     if (
                         str(skipped.get("actor_id", "")) == actor_id
+                        and (
+                            action_character_key is None
+                            or _resolve_payload_character_key(skipped) == action_character_key
+                        )
                         and ("move" not in skipped or skipped.get("move") == action.get("move"))
                     )
                 ),
@@ -5400,8 +5450,6 @@ class OneVOneBattleView(discord.ui.View):
             self.ephemeral_messages.append(ephemeral_msg)
 
     async def _logs_callback(self, interaction: discord.Interaction) -> None:
-        if not await self._guard_participant(interaction):
-            return
         await self._ensure_initial_field_effects()
         battle_state = self._build_one_v_one_adapter_state()
         await handle_training_logs_callback(
