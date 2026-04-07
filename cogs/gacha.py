@@ -850,8 +850,8 @@ class GachaCog(commands.Cog):
             
             def update_buttons(self):
                 is_empty = len(collection_chars) == 0
-                self.back_button.disabled = is_empty or self.page == 0
-                self.next_button.disabled = is_empty or self.page == len(collection_chars) - 1
+                self.back_button.disabled = is_empty
+                self.next_button.disabled = is_empty
                 self.details_button.disabled = is_empty
             
             @discord.ui.button(label="◀", style=discord.ButtonStyle.gray, row=0)
@@ -859,7 +859,7 @@ class GachaCog(commands.Cog):
                 if not collection_chars:
                     await btn_interaction.response.send_message("No characters to display.", ephemeral=True)
                     return
-                self.page = max(0, self.page - 1)
+                self.page = (self.page - 1) % len(collection_chars)
                 self.update_buttons()
                 
                 char = collection_chars[self.page]
@@ -871,7 +871,7 @@ class GachaCog(commands.Cog):
                 if not collection_chars:
                     await btn_interaction.response.send_message("No characters to display.", ephemeral=True)
                     return
-                self.page = min(len(collection_chars) - 1, self.page + 1)
+                self.page = (self.page + 1) % len(collection_chars)
                 self.update_buttons()
                 
                 char = collection_chars[self.page]
@@ -1122,6 +1122,7 @@ class GachaCog(commands.Cog):
 
                 # Use the current page's character name to invoke view-character
                 current_char = collection_chars[self.page]
+                btn_interaction.extras["force_ephemeral"] = True
                 await self.cog.view_character.callback(self.cog, btn_interaction, current_char["name"])
 
             async def _create_collection_embed(self, character: dict, index: int) -> discord.Embed:
@@ -1152,9 +1153,8 @@ class GachaCog(commands.Cog):
                 if character.get('image_url'):
                     embed.set_image(url=character['image_url'])
                 
-                # Get tags and types for inline display
+                # Get tags for inline display
                 tags = await gacha_db.get_character_tags(character['id'])
-                types = await gacha_db.get_character_types(character['id'])
                 
                 # Build description with inline format
                 description_lines = []
@@ -1162,10 +1162,6 @@ class GachaCog(commands.Cog):
                     description_lines.append(f"**Series:** {character['home_series']}")
                 if tags:
                     description_lines.append(f"**Tags:** {', '.join(tags)}")
-                if types:
-                    description_lines.append(f"**Types:** {', '.join(types)}")
-                if character.get('moveslots'):
-                    description_lines.append(f"**Moveslots:** {character['moveslots']}")
                 
                 if description_lines:
                     embed.description = "\n".join(description_lines)
@@ -1216,8 +1212,10 @@ class GachaCog(commands.Cog):
         if not await ensure_not_faction_chat_channel(interaction):
             return
         
-        # Defer the response to avoid timeout
-        await interaction.response.defer()
+        # Defer the response to avoid timeout.
+        # When opened from /collection -> Details, force ephemeral output.
+        force_ephemeral = bool(getattr(interaction, "extras", {}).get("force_ephemeral", False))
+        await interaction.response.defer(ephemeral=force_ephemeral)
         
         # Get all characters
         characters = await gacha_db.get_all_characters()
@@ -1439,7 +1437,7 @@ class GachaCog(commands.Cog):
                 await btn_interaction.response.send_message(embed=max_embed, ephemeral=True)
         
         view = MaxStarView(self, character)
-        await interaction.followup.send(embed=embed, view=view)
+        await interaction.followup.send(embed=embed, view=view, ephemeral=force_ephemeral)
 
     # ===================== BANNERS =====================
 

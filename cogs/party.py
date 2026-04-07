@@ -1790,11 +1790,11 @@ async def _reset_party_member_training_stats(
                     member[stat_key] = int(member.get(stat_key, 0) or 0)
 
             try:
-                base_scaling_points = int(source_character.get("scaling_points", member.get("scaling_points", 0)) or 0)
+                current_scaling_points = int(member.get("scaling_points", source_character.get("scaling_points", 0)) or 0)
             except (TypeError, ValueError):
-                base_scaling_points = int(member.get("scaling_points", 0) or 0)
+                current_scaling_points = int(source_character.get("scaling_points", 0) or 0)
 
-            member["scaling_points"] = max(0, base_scaling_points)
+            member["scaling_points"] = max(0, current_scaling_points)
             reset_count += 1
 
         if reset_count <= 0:

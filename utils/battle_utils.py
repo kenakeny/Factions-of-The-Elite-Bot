@@ -1454,10 +1454,13 @@ def _extract_primary_target_tokens(move: Dict[str, Any]) -> List[str]:
         effects_payload = effects_json
 
     raw_primary_targets: Any = None
-    if isinstance(effects_payload, list) and effects_payload:
-        first_effect = effects_payload[0]
-        if isinstance(first_effect, dict):
-            raw_primary_targets = first_effect.get("targets")
+    if isinstance(effects_payload, list):
+        for effect_entry in effects_payload:
+            if not isinstance(effect_entry, dict):
+                continue
+            if "targets" in effect_entry:
+                raw_primary_targets = effect_entry.get("targets")
+                break
 
     tokens: List[str] = []
     if isinstance(raw_primary_targets, list):
@@ -1474,6 +1477,15 @@ def _extract_primary_target_tokens(move: Dict[str, Any]) -> List[str]:
         "opponent": "target",
     }
     normalized_tokens = [normalization.get(token, token) for token in tokens]
+
+    if not normalized_tokens and isinstance(effects_payload, list):
+        # Certain effects default to self-targeting even when `targets` is omitted.
+        for effect_entry in effects_payload:
+            if not isinstance(effect_entry, dict):
+                continue
+            effect_type = str(effect_entry.get("type", "")).strip().lower()
+            if effect_type in {"stat_boost", "heal", "extra_turn"}:
+                return ["self"]
 
     if not normalized_tokens:
         return ["target"]
@@ -2121,6 +2133,20 @@ def _resolve_action_targets(
     if aoe_effect is None:
         aoe_override = battle_state.get_aoe_override(attacker)
         if not isinstance(aoe_override, dict) or not aoe_override.get("is_aoe", False):
+            # In runtime battle execution, explicit selected defender should be honored
+            # for single-target moves in doubles.
+            normalized_tokens = {
+                str(token).strip().lower()
+                for token in target_tokens
+                if isinstance(token, str)
+            }
+            is_single_target = normalized_tokens == {"target"} or (
+                "target" in normalized_tokens
+                and not (normalized_tokens & {"all", "allies", "enemies", "self"})
+            )
+            if is_single_target and isinstance(defender, dict):
+                return [defender]
+
             resolved_targets = battle_state.get_targets(target_tokens, attacker, user_side)
             if not isinstance(resolved_targets, list) or not resolved_targets:
                 return default_targets
@@ -2628,7 +2654,8 @@ async def _process_turn_start_status_effects(battle_state) -> List[Dict[str, Any
         if not isinstance(character, dict):
             continue
 
-        char_key = str(character.get("id", id(character)))
+        # Process per runtime instance, not per DB id (mirror doubles can share ids).
+        char_key = str(id(character))
         if char_key in processed_ids:
             continue
         processed_ids.add(char_key)
@@ -2737,7 +2764,8 @@ async def _process_newly_inflicted_dot_statuses(battle_state) -> List[Dict[str, 
         if not isinstance(character, dict):
             continue
 
-        char_key = str(character.get("id", id(character)))
+        # Process per runtime instance, not per DB id (mirror doubles can share ids).
+        char_key = str(id(character))
         if char_key in processed_ids:
             continue
         processed_ids.add(char_key)
@@ -3183,8 +3211,8 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             continue
         hp_turn_start_results.extend(await call_hp_requirement_triggers(character, battle_state))
 
-    # STEP 3.5: Apply turn-start status effects (burn/poison/toxic/etc.)
-    status_turn_results = await _process_turn_start_status_effects(battle_state)
+    # STEP 3.5: Initialize status turn results (will be populated at end of turn)
+    status_turn_results: List[Dict[str, Any]] = []
     battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
     
     # Determine turn order by initiative
@@ -3884,8 +3912,9 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             isinstance(summary, dict) and summary.get("blocked")
             for summary in target_summaries
         )
-        if all_targets_blocked and "protection" not in bypass_types:
-            # A fully-guarded move is treated as not resolving at all.
+        if all_targets_blocked and "protection" not in bypass_types and move_has_attack_component:
+            # Only attack moves fully fail into guard. Non-attack effects are
+            # resolved downstream and pruned per blocked target id.
             move_failed = True
             fail_reason = "protected"
             pre_effect_results = []
@@ -4301,8 +4330,14 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
         newly_inflicted_status_results = await _process_newly_inflicted_dot_statuses(battle_state)
         if newly_inflicted_status_results:
             status_turn_results.extend(newly_inflicted_status_results)
+
         if battle_outcome_pre_revive is None:
             battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
+
+    # STEP: Apply end-of-turn status effects (burn/poison/toxic/etc.)
+    # This happens after all character actions, so damage is logged after actions.
+    end_of_turn_status_results = await _process_turn_start_status_effects(battle_state)
+    status_turn_results.extend(end_of_turn_status_results)
 
     # Decrement active effects for all characters at turn end
     for character in battle_state.get_all_characters():
@@ -4357,12 +4392,14 @@ def accuracy_check(attacker: Dict[str, Any], defender: Dict[str, Any], move: Dic
     accuracy = max(0.0, min(100.0, accuracy))
 
     # Move-level never_miss always guarantees hit.
+    has_move_never_miss = False
     effects_json = move.get("effects", "[]")
     try:
         effects = json.loads(effects_json)
         if isinstance(effects, list):
             for effect in effects:
                 if effect.get("type") == "never_miss":
+                    has_move_never_miss = True
                     return True
     except Exception:
         pass
@@ -4370,10 +4407,30 @@ def accuracy_check(attacker: Dict[str, Any], defender: Dict[str, Any], move: Dic
     # If either side has an active never_miss effect, this move cannot miss.
     attacker_effects = attacker.get("active_effects", [])
     defender_effects = defender.get("active_effects", [])
-    if any(effect.get("type") == "never_miss" for effect in attacker_effects):
+    has_attacker_never_miss = any(effect.get("type") == "never_miss" for effect in attacker_effects)
+    if has_attacker_never_miss:
         return True
     if any(effect.get("type") == "never_miss" for effect in defender_effects):
         return True
+
+    # Hardcoded: Plead (protect_guard with name "Plead") is bypassed by Never Miss moves
+    # This is special - Plead forces misses, but Never Miss moves still hit through it
+    guard_info = defender.get("protect_guard")
+    if isinstance(guard_info, dict):
+        # If the move or attacker has Never Miss, bypass Plead specifically
+        if has_move_never_miss or has_attacker_never_miss:
+            # Don't apply Plead's forced miss - the move hits
+            pass
+        else:
+            # Check if this guard is from Plead (hardcoded by move name)
+            guard_source = guard_info.get("source_move_name", "")
+            if str(guard_source).strip().lower() == "plead":
+                # Plead forces a miss (unlike other protective moves that block damage)
+                try:
+                    if int(guard_info.get("duration", 0)) > 0:
+                        return False
+                except (TypeError, ValueError):
+                    pass
 
     # Here you could add logic using attacker/defender for accuracy/evasion modifiers
     # For now, just use base accuracy

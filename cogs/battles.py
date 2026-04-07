@@ -628,11 +628,17 @@ def split_training_battle_log_into_turn_blocks(battle_log_entries: list[str]) ->
     blocks: list[list[str]] = []
 
     for entry in battle_log_entries:
-        is_turn_header = str(entry).startswith("**Turn ")
-        if is_turn_header or not blocks:
-            blocks.append([str(entry)])
+        if entry is None:
             continue
-        blocks[-1].append(str(entry))
+        entry_text = str(entry).strip()
+        if not entry_text or entry_text.lower() == "none":
+            continue
+
+        is_turn_header = entry_text.startswith("**Turn ")
+        if is_turn_header or not blocks:
+            blocks.append([entry_text])
+            continue
+        blocks[-1].append(entry_text)
 
     return blocks
 
@@ -4996,13 +5002,21 @@ class OneVOneBattleView(discord.ui.View):
 
     def _append_battle_log(self, line: str) -> None:
         """Append a non-empty line to the 1v1 battle log."""
+        if line is None:
+            return
         text = str(line).strip()
+        if text.lower() == "none":
+            return
         if text:
             self.battle_log_entries.append(text)
 
     def queue_next_turn_opening_log(self, line: str) -> None:
         """Queue a line to show under the next turn header before actions."""
+        if line is None:
+            return
         text = str(line).strip()
+        if text.lower() == "none":
+            return
         if text.startswith("->"):
             text = text[2:].strip()
         if text:

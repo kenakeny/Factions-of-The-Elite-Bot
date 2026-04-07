@@ -1353,6 +1353,25 @@ class CureStatus(BaseEffect):
         user_name = self.get_name(user)
         user_side = context.get("user_side") if context else "player"
         targets = battle_state.get_targets(self.targets, user, user_side)
+
+        # CureStatus semantic: "all" means all characters on the field, including the user.
+        # Keep global BattleState target behavior unchanged and handle this effect locally.
+        target_tokens: set[str] = set()
+        if isinstance(self.targets, list):
+            target_tokens = {
+                str(token).strip().lower()
+                for token in self.targets
+                if isinstance(token, str)
+            }
+        elif isinstance(self.targets, str):
+            target_tokens = {self.targets.strip().lower()}
+
+        includes_all_scope = bool(target_tokens & {"all", "everyone", "all_characters"})
+        if includes_all_scope and isinstance(user, dict):
+            user_runtime_id = id(user)
+            if all(not (isinstance(target, dict) and id(target) == user_runtime_id) for target in targets):
+                targets = [user] + [target for target in targets if isinstance(target, dict)]
+
         results = []
         for target in targets:
             triggered = random.random() < self.chance
@@ -1573,39 +1592,63 @@ class Heal(BaseEffect):
         results = []
         if self.heal_type == "max_hp":
             for target in targets:
-                heal_amount = int(user.get("max_hp", 100) * self.percent)
-                target["hp"] = min(target.get("hp", 0) + heal_amount, target.get("max_hp", 100))
+                old_hp = int(target.get("hp", 0) or 0)
+                max_hp = int(target.get("max_hp", 100) or 100)
+                theoretical_heal = int(user.get("max_hp", 100) * self.percent)
+                new_hp = min(old_hp + theoretical_heal, max_hp)
+                actual_heal = new_hp - old_hp
+                target["hp"] = new_hp
+                
                 results.append({
                     "target": target,
-                    "healed": heal_amount,
+                    "old_hp": old_hp,
+                    "new_hp": new_hp,
+                    "actual_healed": actual_heal,
                     "type": "heal",
                     "heal_type": "max_hp"
                 })
         elif self.heal_type == "drain":
             # Heal user by percent of damage dealt to targets
             # Damage should be passed in context as "last_damage" from battle system
+            old_hp = int(user.get("hp", 0) or 0)
+            max_hp = int(user.get("max_hp", 100) or 100)
             total_damage = context.get("last_damage", 0) if context else 0
-            heal_amount = int(total_damage * self.percent)
-            user["hp"] = min(user.get("hp", 0) + heal_amount, user.get("max_hp", 100))
+            theoretical_heal = int(total_damage * self.percent)
+            new_hp = min(old_hp + theoretical_heal, max_hp)
+            actual_heal = new_hp - old_hp
+            user["hp"] = new_hp
+            
             results.append({
                 "target": user,
-                "healed": heal_amount,
+                "old_hp": old_hp,
+                "new_hp": new_hp,
+                "actual_healed": actual_heal,
                 "type": "heal",
                 "heal_type": "drain"
             })
-        if len(results) == 1:
-            r = results[0]
-            r_target = r["target"]
-            heal_amount = r.get("healed", 0)
+        
+        # Build message(s) based on results
+        messages = []
+        for r in results:
+            r_target = r.get("target")
+            actual_heal = r.get("actual_healed", 0)
+            old_hp = r.get("old_hp", 0)
+            max_hp = int(r_target.get("max_hp", 100) or 100) if isinstance(r_target, dict) else 100
             target_name = self.get_name(r_target)
             same = _is_same_character_same_owner(user, r_target, battle_state)
             by_suffix = "" if same else f" (by {user_name})"
-            message = f"{target_name} had their HP restored by {heal_amount}{by_suffix}!"
-        else:
-            target_names = self.get_names([r["target"] for r in results if "target" in r])
-            same = all(_is_same_character_same_owner(user, r["target"], battle_state) for r in results if "target" in r)
-            by_suffix = "" if same else f" (by {user_name})"
-            message = f"{target_names} had their HP restored{by_suffix}!"
+            
+            # Check if HP was already full
+            if old_hp >= max_hp:
+                messages.append(f"{target_name}'s HP was already full!")
+            elif actual_heal > 0:
+                messages.append(f"{target_name} had their HP restored by {actual_heal}{by_suffix}!")
+            else:
+                # No healing occurred (shouldn't happen often, but handle it)
+                messages.append(f"{target_name}'s HP was already full!")
+        
+        message = " ".join(messages) if messages else f"Healing had no effect!"
+        
         return {
             "type": "heal",
             "triggered": True,
@@ -2520,7 +2563,24 @@ class Status(BaseEffect):
                 "message": f"Invalid status: {status_to_apply} ({e})"
             }
         # Apply to targets
+        # In runtime execution, honor explicit selected target for single-target status moves.
         targets = battle_state.get_targets(self.targets, user, user_side)
+        normalized_target_tokens: set[str] = set()
+        if isinstance(self.targets, list):
+            normalized_target_tokens = {
+                str(token).strip().lower()
+                for token in self.targets
+                if isinstance(token, str)
+            }
+
+        is_single_target = normalized_target_tokens == {"target"} or (
+            "target" in normalized_target_tokens
+            and not (normalized_target_tokens & {"all", "allies", "enemies", "self"})
+        )
+        context_target = context.get("target") if isinstance(context, dict) else None
+        if is_single_target and isinstance(context_target, dict):
+            targets = [context_target]
+
         results = []
         requested_status = str(status_to_apply).strip().lower()
         blocked_target_ids: set = set(context.get("blocked_target_ids", set())) if isinstance(context, dict) else set()
