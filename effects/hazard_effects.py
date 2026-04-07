@@ -8,6 +8,8 @@ Hazards are applied by moves and persist until removed or the battle ends.
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional
 
+from config import STAT_NAME_MAP
+
 class BaseHazard(ABC):
     """
     Abstract base class for all hazards.
@@ -199,17 +201,27 @@ class DangerPreparationHazard(BaseHazard):
         old_initiative = character.get("initiative", 0)
         new_initiative = int(old_initiative * 0.7)
         character["initiative"] = new_initiative
-        # Lower highest non-HP, non-initiative stat by 30%
-        stat_names = [k for k in character.keys() if k not in ("hp", "max_hp", "initiative") and isinstance(character[k], (int, float))]
+
+        # Lower highest attacking combat stat by 30%.
+        # Avoid non-combat numeric fields (e.g. owner_user_id) leaking into stat selection.
+        attacking_stat_keys = ["physical", "mental", "social", "manipulation", "adaptability"]
+        stat_names = [
+            stat_key
+            for stat_key in attacking_stat_keys
+            if isinstance(character.get(stat_key), (int, float))
+        ]
+
         if stat_names:
             highest_stat = max(stat_names, key=lambda s: character[s])
             old_val = character[highest_stat]
             new_val = int(old_val * 0.7)
             character[highest_stat] = new_val
+            highest_stat_label = str(STAT_NAME_MAP.get(highest_stat, highest_stat)).lower()
         else:
             highest_stat = None
             old_val = None
             new_val = None
+
         return {
             "hazard": self.name,
             "layers": self.layers,
@@ -217,7 +229,11 @@ class DangerPreparationHazard(BaseHazard):
             "stat_lowered": highest_stat,
             "stat_old": old_val,
             "stat_new": new_val,
-            "message": f"Danger Preparation lowered initiative and {highest_stat} by 30%!"
+            "message": (
+                f"Danger Preparation lowered initiative and {highest_stat_label} by 30%!"
+                if stat_names
+                else "Danger Preparation lowered initiative by 30%!"
+            )
         }
     
     def remove(self, battlefield: Dict[str, Any], side: str) -> Dict[str, Any]:

@@ -287,7 +287,7 @@ class PartyViewForViewing(BasePartyView):
             await interaction.response.send_message("❌ This is not your party!", ephemeral=True)
             return
         
-        modal = PartyNameModal(self.user_id, self.slot, self.current_name, interaction.message)
+        modal = PartyNameModal(self.user_id, self.slot, self.current_name, interaction.message, interaction)
         await interaction.response.send_modal(modal)
     
     @discord.ui.button(label="Set Party Type", style=discord.ButtonStyle.secondary, row=1)
@@ -787,11 +787,12 @@ class PartyNameModal(discord.ui.Modal, title="Set Party Name"):
         required=True
     )
     
-    def __init__(self, user_id: int, slot: int, current_name: str, original_message: discord.Message):
+    def __init__(self, user_id: int, slot: int, current_name: str, original_message: discord.Message | None, source_interaction: discord.Interaction | None = None):
         super().__init__()
         self.user_id = user_id
         self.slot = slot
         self.original_message = original_message
+        self.source_interaction = source_interaction
         self.party_name.default = current_name
     
     async def on_submit(self, interaction: discord.Interaction):
@@ -800,6 +801,8 @@ class PartyNameModal(discord.ui.Modal, title="Set Party Name"):
         if not new_name:
             await interaction.response.send_message("❌ Party name cannot be empty!", ephemeral=True)
             return
+
+        await interaction.response.defer(ephemeral=True)
         
         conn = await get_async_connection()
         
@@ -839,20 +842,21 @@ class PartyNameModal(discord.ui.Modal, title="Set Party Name"):
                 embeds, files, view = await cog._generate_party_display(self.user_id, self.slot)
                 if embeds:
                     try:
-                        await self.original_message.edit(embeds=embeds, attachments=files, view=view)
-                        await interaction.response.defer()
+                        if self.source_interaction is not None:
+                            await self.source_interaction.edit_original_response(embeds=embeds, attachments=files, view=view)
+                        else:
+                            if self.original_message is not None:
+                                await self.original_message.edit(embeds=embeds, attachments=files, view=view)
+                            else:
+                                raise RuntimeError("Original party message is unavailable.")
                     except Exception as e:
-                        await interaction.response.send_message(
+                        await interaction.followup.send(
                             f"❌ Name updated, but failed to refresh view: {e}",
                             ephemeral=True
                         )
-                else:
-                    await interaction.response.defer()
-            else:
-                await interaction.response.defer()
         
         except (json.JSONDecodeError, IndexError, TypeError) as e:
-            await interaction.response.send_message(f"❌ Error updating party name: {e}", ephemeral=True)
+            await interaction.followup.send(f"❌ Error updating party name: {e}", ephemeral=True)
         finally:
             await conn.close()
 

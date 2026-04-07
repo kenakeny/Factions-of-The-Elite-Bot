@@ -3005,7 +3005,7 @@ class AttackSelectionView(discord.ui.View):
                     turn_log.append(h_msg)
                 continue
 
-            if effect_type == "sacrifice_highlight":
+            if effect_type == "retaliation_highlight":
                 highlight_text = str(effect_result.get("message", "")).strip()
                 if highlight_text:
                     h_msg = f"  {highlight_text}"
@@ -3534,22 +3534,28 @@ class AttackSelectionView(discord.ui.View):
                     else:
                         turn_log.append(f"  -> Dealt {damage} damage.")
 
-            has_sacrifice_highlight = any(
+            has_retaliation_highlight = any(
                 isinstance(effect, dict)
-                and effect.get("type") == "sacrifice_highlight"
+                and effect.get("type") == "retaliation_highlight"
                 and effect.get("triggered")
                 for effect in move_effect_results
             )
 
-            if has_sacrifice_highlight:
+            if has_retaliation_highlight:
                 for ko_target in ko_targets:
                     turn_log.append(f"  -> {ko_target} was KO'd!")
                 ko_targets = []
 
-            self._append_effect_messages(turn_log, move_effect_results_for_general, exclude_types={"aoe", "bypass_protection", "scaling_damage", "delayed", "multihit"})
+            self._append_effect_messages(
+                turn_log,
+                move_effect_results_for_general,
+                exclude_types={"aoe", "bypass_protection", "scaling_damage", "delayed", "multihit", "recoil"},
+            )
 
             for ko_target in ko_targets:
                 turn_log.append(f"  -> {ko_target} was KO'd!")
+
+            self._append_effect_messages(turn_log, move_effect_results_for_general, include_types={"recoil"})
 
             for ability_result in ability_trigger_results:
                 if not isinstance(ability_result, dict) or not ability_result.get("triggered"):
@@ -3620,6 +3626,8 @@ class AttackSelectionView(discord.ui.View):
                 turn_log.append(f"{skipped_name_bold} is being **Truant**!")
             elif skipped_reason == "freeze":
                 turn_log.append(f"{skipped_name_bold} is **Frozen** solid!")
+            elif skipped_reason.startswith("cooldown"):
+                continue
             elif "ko" in skipped_reason:
                 continue
             else:
@@ -3651,6 +3659,15 @@ class AttackSelectionView(discord.ui.View):
             await interaction.response.defer(ephemeral=True)
             await self._reset_selection_for_fast_input(interaction)
             return
+
+        if self.battle_state is not None and hasattr(self.battle_state, "is_move_available"):
+            can_use_selected, selected_reason = self.battle_state.is_move_available(self.character, self.selected_move)
+            if not can_use_selected:
+                await interaction.response.send_message(
+                    f"❌ That move is no longer available ({selected_reason or 'Unavailable'}).",
+                    ephemeral=True,
+                )
+                return
 
         await interaction.response.defer(ephemeral=True)
 

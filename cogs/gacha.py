@@ -1518,7 +1518,7 @@ class GachaCog(commands.Cog):
 
                 all_chars = await gacha_db.get_all_characters()
                 char_by_id = {c['id']: c for c in all_chars}
-                chars = [char_by_id[cid] for cid in char_ids if cid in char_by_id]
+                chars = [char_by_id[cid] for cid in char_ids if cid in char_by_id and char_by_id[cid].get('rarity') != 5]
 
                 # Sort by rarity desc then name
                 chars.sort(key=lambda c: (-c['rarity'], c['name']))
@@ -1644,14 +1644,14 @@ class GachaCog(commands.Cog):
         # Validation: check for conflicting parameters
         if action.value == "remove" and character:
             await interaction.response.send_message(
-                "❌ If your trying to remove your pity, type `/pity remove`.",
+                "❌ If you're trying to remove your pity, type `/pity remove`.",
                 ephemeral=True
             )
             return
 
         if action.value == "set" and not character:
             await interaction.response.send_message(
-                "❌ If your trying to set your pity, type `/pity set {character_name}`.",
+                "❌ If you're trying to set your pity, type `/pity set {character_name}`.",
                 ephemeral=True
             )
             return

@@ -2090,18 +2090,26 @@ def _get_character_side(character: Dict[str, Any], battle_state) -> Optional[str
 def _resolve_action_targets(
     attacker: Dict[str, Any],
     defender: Dict[str, Any],
+    move: Dict[str, Any],
     parsed_effects: List[Any],
     battle_state,
     user_side: str,
 ) -> List[Dict[str, Any]]:
-    """Resolve targets for this action, honoring aoe effect targets when present."""
+    """Resolve targets for this action, honoring explicit move targeting and aoe effects."""
     default_targets = [defender] if isinstance(defender, dict) else []
+
+    target_tokens = extract_primary_target_tokens(move) if isinstance(move, dict) else ["target"]
+    if not isinstance(target_tokens, list):
+        target_tokens = ["target"]
 
     aoe_effect = next((effect for effect in parsed_effects if getattr(effect, "type", None) == "aoe"), None)
     if aoe_effect is None:
         aoe_override = battle_state.get_aoe_override(attacker)
         if not isinstance(aoe_override, dict) or not aoe_override.get("is_aoe", False):
-            return default_targets
+            resolved_targets = battle_state.get_targets(target_tokens, attacker, user_side)
+            if not isinstance(resolved_targets, list) or not resolved_targets:
+                return default_targets
+            return [target for target in resolved_targets if isinstance(target, dict)]
 
         aoe_type = str(aoe_override.get("aoe_type", "enemies")).strip().lower()
         if aoe_type == "all":
@@ -3435,11 +3443,11 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                 active_effects = []
             active_effects = [
                 entry for entry in active_effects
-                if not (isinstance(entry, dict) and entry.get("type") == "sacrifice_ready")
+                if not (isinstance(entry, dict) and entry.get("type") == "retaliation_ready")
             ]
             active_effects.append(
                 {
-                    "type": "sacrifice_ready",
+                    "type": "retaliation_ready",
                     "turns_remaining": 1,
                     "created_turn": current_turn,
                     "expires_turn": current_turn,
@@ -3450,18 +3458,19 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             attacker["active_effects"] = active_effects
             pre_effect_results.append(
                 {
-                    "type": "sacrifice_ready",
+                    "type": "retaliation_ready",
                     "triggered": True,
                     "message": f"{attacker.get('name', 'User')} is preparing to take their attacker down with them!",
                 }
             )
-            effect_types_applied.append("sacrifice_ready")
+            effect_types_applied.append("retaliation_ready")
 
         total_damage = 0
         landed_hits = 0
         action_targets = _resolve_action_targets(
             attacker=attacker,
             defender=defender,
+            move=move,
             parsed_effects=parsed_effects,
             battle_state=battle_state,
             user_side=move_context["user_side"],
@@ -3541,7 +3550,8 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
 
         target_summaries: List[Dict[str, Any]] = []
         last_damage_result = {"damage": 0, "breakdown": {}, "is_immune": False}
-        sacrifice_retaliation_results: List[Dict[str, Any]] = []
+        retaliation_results: List[Dict[str, Any]] = []
+        attacker_ko_from_retaliation_conditional = False
 
         guard_on_fail_results: List[Dict[str, Any]] = []
         if not move_failed and not delayed_damage_move:
@@ -3685,7 +3695,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                             for idx, effect_entry in enumerate(target_active_effects):
                                 if not isinstance(effect_entry, dict):
                                     continue
-                                if effect_entry.get("type") != "sacrifice_ready":
+                                if effect_entry.get("type") != "retaliation_ready":
                                     continue
                                 try:
                                     expires_turn = int(effect_entry.get("expires_turn", effect_entry.get("created_turn", current_turn)))
@@ -3703,9 +3713,9 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                                 source_move = str(ready_effect.get("move_name", "Sacrifice") or "Sacrifice")
                                 retaliation_damage = int(max(0, attacker.get("hp", 0) or 0))
 
-                                sacrifice_retaliation_results.append(
+                                retaliation_results.append(
                                     {
-                                        "type": "sacrifice_highlight",
+                                        "type": "retaliation_highlight",
                                         "triggered": True,
                                         "message": f"**{attacker_name}** was brought down by **{target_name}'s {source_move}**!",
                                     }
@@ -3713,18 +3723,19 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
 
                                 if retaliation_damage > 0:
                                     attacker["hp"] = max(0, attacker.get("hp", 0) - retaliation_damage)
-                                    sacrifice_retaliation_results.append(
+                                    retaliation_results.append(
                                         {
-                                            "type": "sacrifice",
+                                            "type": "retaliation",
                                             "triggered": True,
                                             "message": f"{attacker_name} took {retaliation_damage} damage!",
                                         }
                                     )
 
                                 if attacker.get("hp", 0) <= 0:
-                                    sacrifice_retaliation_results.append(
+                                    attacker_ko_from_retaliation_conditional = True
+                                    retaliation_results.append(
                                         {
-                                            "type": "sacrifice",
+                                            "type": "retaliation",
                                             "triggered": True,
                                             "message": f"{attacker_name} was KO'd!",
                                         }
@@ -4028,11 +4039,11 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                 ]
                 effect_types_applied.extend(repeated_effect_types)
 
-        if all_targets_immune:
+        if all_targets_immune and move_has_attack_component:
             bypass_log_results = []
 
         # Insert attacked-trigger results immediately after damage and before post-move effects
-        all_effect_results = pre_effect_results + attacked_trigger_results + post_effect_results + bypass_log_results + guard_on_fail_results + sacrifice_retaliation_results
+        all_effect_results = pre_effect_results + attacked_trigger_results + post_effect_results + bypass_log_results + guard_on_fail_results + retaliation_results
 
         # Resolve immediate switch-in consequences for pivot/switch effects.
         pivot_switch_in_targets = [
@@ -4061,6 +4072,12 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                 processed_hp_refresh_ids.add(char_key)
                 all_effect_results.extend(await call_hp_requirement_triggers(switched_in_character, battle_state))
 
+        # Snapshot whether the move's damage phase already KO'd at least one target.
+        # This is used to break simultaneous KO outcomes (e.g., recoil trades).
+        defender_ko_from_damage_phase = any(
+            isinstance(summary, dict) and bool(summary.get("ko"))
+            for summary in target_summaries
+        )
         defender_ko = any(target.get("hp", 0) <= 0 for target in action_targets)
         attacker_ko = attacker.get("hp", 0) <= 0
 
@@ -4101,7 +4118,69 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             _reset_character_on_defeat(attacker)
 
         # Resolve win/loss immediately after KO processing and before any revive handling.
-        battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
+        # If both sides are wiped in the same action, favor conditional retaliation
+        # outcomes first, then fall back to damage-phase-first (e.g., recoil trades).
+        player_alive_after_action = any(
+            isinstance(character, dict) and character.get("hp", 0) > 0
+            for character in [*battle_state.player_active, *battle_state.player_bench]
+        )
+        opponent_alive_after_action = any(
+            isinstance(character, dict) and character.get("hp", 0) > 0
+            for character in [*battle_state.opponent_active, *battle_state.opponent_bench]
+        )
+
+        if (
+            not player_alive_after_action
+            and not opponent_alive_after_action
+            and attacker_ko_from_retaliation_conditional
+        ):
+            acting_side = str(move_context.get("user_side", "")).strip().lower()
+            if acting_side in {"player", "opponent"}:
+                winner_side = "opponent" if acting_side == "player" else "player"
+                loser_side = acting_side
+                winner_pool = (
+                    [*battle_state.player_active, *battle_state.player_bench]
+                    if winner_side == "player"
+                    else [*battle_state.opponent_active, *battle_state.opponent_bench]
+                )
+                loser_pool = (
+                    [*battle_state.opponent_active, *battle_state.opponent_bench]
+                    if winner_side == "player"
+                    else [*battle_state.player_active, *battle_state.player_bench]
+                )
+                battle_outcome_pre_revive = {
+                    "winner_id": battle_state._resolve_side_user_id(winner_pool, default_id="cpu"),
+                    "loser_id": battle_state._resolve_side_user_id(loser_pool, default_id="cpu"),
+                    "winner_side": winner_side,
+                    "loser_side": loser_side,
+                }
+            else:
+                battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
+        elif not player_alive_after_action and not opponent_alive_after_action and defender_ko_from_damage_phase:
+            acting_side = str(move_context.get("user_side", "")).strip().lower()
+            if acting_side in {"player", "opponent"}:
+                winner_side = acting_side
+                loser_side = "opponent" if winner_side == "player" else "player"
+                winner_pool = (
+                    [*battle_state.player_active, *battle_state.player_bench]
+                    if winner_side == "player"
+                    else [*battle_state.opponent_active, *battle_state.opponent_bench]
+                )
+                loser_pool = (
+                    [*battle_state.opponent_active, *battle_state.opponent_bench]
+                    if winner_side == "player"
+                    else [*battle_state.player_active, *battle_state.player_bench]
+                )
+                battle_outcome_pre_revive = {
+                    "winner_id": battle_state._resolve_side_user_id(winner_pool, default_id="cpu"),
+                    "loser_id": battle_state._resolve_side_user_id(loser_pool, default_id="cpu"),
+                    "winner_side": winner_side,
+                    "loser_side": loser_side,
+                }
+            else:
+                battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
+        else:
+            battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
 
         hp_requirement_results: List[Dict[str, Any]] = []
         hp_requirement_processed: set[str] = set()
@@ -4137,7 +4216,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
 
         # Record move use to mark it revealed, but if all targets were immune, clear the cooldown
         battle_state.record_move_use(attacker, move)
-        if all_targets_immune:
+        if all_targets_immune and move_has_attack_component:
             state = battle_state.ensure_move_runtime_state(attacker, move)
             state["cooldown_remaining"] = 0
 
