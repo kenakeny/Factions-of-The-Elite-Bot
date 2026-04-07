@@ -2599,9 +2599,8 @@ class GachaCog(commands.Cog):
             pvp = stats_payload.get("pvp") if isinstance(stats_payload, dict) else {}
             if not isinstance(pvp, dict):
                 pvp = {}
-            bucket = pvp.get(mode)
-            if mode == "overall" and not isinstance(bucket, dict):
-                bucket = _overall_mode_stats(stats_payload)
+            # Always derive overall from summed base modes to avoid stale/averaged stored values.
+            bucket = _overall_mode_stats(stats_payload) if mode == "overall" else pvp.get(mode)
             if not isinstance(bucket, dict):
                 bucket = {}
             if mode == "overall":
@@ -2768,12 +2767,18 @@ class GachaCog(commands.Cog):
                 )
 
                 gauntlet = _gauntlet_stats(stats_payload)
-                embed.add_field(name="Wins", value=f"**{gauntlet['wins']}**", inline=True)
-                embed.add_field(name="Losses", value=f"**{gauntlet['losses']}**", inline=True)
-                embed.add_field(name="Win/Loss Ratio", value=f"**{gauntlet['win_loss_ratio']:.2f}**", inline=True)
-                embed.add_field(name="KOs", value=f"**{gauntlet['kos']}**", inline=True)
-                embed.add_field(name="Defeats", value=f"**{gauntlet['defeats']}**", inline=True)
-                embed.add_field(name="KO/Defeat Ratio", value=f"**{gauntlet['ko_defeat_ratio']:.2f}**", inline=True)
+
+                value = "\n".join(
+                    [
+                        f"Wins: **{_safe_int(gauntlet['wins'])}**",
+                        f"Losses: **{_safe_int(gauntlet['losses'])}**",
+                        f"Win/Loss Ratio: **{gauntlet['win_loss_ratio']:.2f}**",
+                        f"KOs: **{_safe_int(gauntlet['kos'])}**",
+                        f"Defeats: **{_safe_int(gauntlet['defeats'])}**",
+                        f"KO/Defeat Ratio: **{gauntlet['ko_defeat_ratio']:.2f}**",
+                    ]
+                )
+                embed.add_field(name="Overall", value=value, inline=False)
 
                 gp_value = str(lifetime_gauntlet_points) if lifetime_gauntlet_points is not None else "N/A"
                 embed.add_field(name="Lifetime Gauntlet Points", value=f"**{gp_value}**", inline=False)
