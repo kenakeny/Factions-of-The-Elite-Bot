@@ -115,6 +115,45 @@ def _format_wrapped_metadata_line(label: str, values: list[str], max_chars: int 
     return "\n".join(output_lines)
 
 
+def _build_party_member_snapshot(
+    *,
+    character_id: str,
+    position: int,
+    collection_entry: dict[str, Any],
+    moves: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Build a party member record from the player's collection snapshot."""
+    member: dict[str, Any] = {
+        "position": position,
+        "character_id": character_id,
+        "moves": list(moves or []),
+    }
+
+    snapshot_keys = (
+        "hp",
+        "initiative",
+        "mental",
+        "physical",
+        "social",
+        "manipulation",
+        "adaptability",
+        "scaling_points",
+        "moveslots",
+        "stars",
+        "star_power",
+        "has_item_slot",
+        "type_count",
+    )
+
+    for key in snapshot_keys:
+        if key in collection_entry:
+            value = collection_entry.get(key)
+            member[key] = value
+            member[f"base_{key}"] = value
+
+    return member
+
+
 async def build_training_battle_view(
     *,
     user_id: int,
@@ -667,11 +706,13 @@ class PartySearchModal(discord.ui.Modal, title="Search Characters"):
                 await interaction.response.defer()
 
                 for char_id, position in zip(raw_ids, available_positions):
-                    character_entry = {
-                        "position": position,
-                        "character_id": char_id,
-                        "moves": []
-                    }
+                    collection_entry = collection.get(char_id, {})
+                    character_entry = _build_party_member_snapshot(
+                        character_id=char_id,
+                        position=position,
+                        collection_entry=collection_entry if isinstance(collection_entry, dict) else {},
+                        moves=[],
+                    )
                     team.append(character_entry)
 
                 support_bonus = calculate_support_bonus(team)
@@ -1148,13 +1189,16 @@ class PositionSelect(discord.ui.Select):
             # Check if position is already occupied and remove if so (auto-swap)
             team = [m for m in team if m.get("position", 0) != position]
             
-            # Add character to position (store only party-specific data)
-            # Character stats will be fetched from collection dynamically
-            character_entry = {
-                "position": position,
-                "character_id": self.character_id,
-                "moves": []  # Initially no moves equipped
-            }
+            collection_entry = collection.get(self.character_id, {})
+
+            # Store the player's collection snapshot in the party record.
+            # Later stat changes should operate on this party copy.
+            character_entry = _build_party_member_snapshot(
+                character_id=self.character_id,
+                position=position,
+                collection_entry=collection_entry if isinstance(collection_entry, dict) else {},
+                moves=[],
+            )
             team.append(character_entry)
             
             # Calculate support bonus BEFORE saving
@@ -1745,7 +1789,7 @@ async def _reset_party_member_training_stats(
     conn = await get_async_connection()
     try:
         async with conn.execute(
-            "SELECT gacha_parties FROM players WHERE player_id = ?",
+            "SELECT gacha_parties, gacha_collection FROM players WHERE player_id = ?",
             (user_id,)
         ) as cursor:
             row = await cursor.fetchone()
@@ -1754,6 +1798,14 @@ async def _reset_party_member_training_stats(
             return 0, "❌ Party data not found."
 
         parties_data = json.loads(row[0])
+        collection: dict[str, Any] = {}
+        if len(row) > 1 and row[1]:
+            try:
+                parsed_collection = json.loads(row[1])
+                if isinstance(parsed_collection, dict):
+                    collection = parsed_collection
+            except (json.JSONDecodeError, TypeError):
+                collection = {}
         parties_list = parties_data.get("parties", [])
 
         if party_slot < 1 or party_slot > len(parties_list):
@@ -1783,14 +1835,24 @@ async def _reset_party_member_training_stats(
             if not isinstance(source_character, dict):
                 continue
 
+            collection_entry = collection.get(char_id, {}) if isinstance(collection, dict) else {}
+
             for stat_key in RESETTABLE_STAT_KEYS:
                 try:
-                    member[stat_key] = int(source_character.get(stat_key, member.get(stat_key, 0)) or 0)
+                    base_value = member.get(
+                        f"base_{stat_key}",
+                        collection_entry.get(stat_key, source_character.get(stat_key, member.get(stat_key, 0))),
+                    )
+                    member[stat_key] = int(base_value or 0)
                 except (TypeError, ValueError):
                     member[stat_key] = int(member.get(stat_key, 0) or 0)
 
             try:
-                current_scaling_points = int(member.get("scaling_points", source_character.get("scaling_points", 0)) or 0)
+                base_scaling_points = member.get(
+                    "base_scaling_points",
+                    collection_entry.get("scaling_points", source_character.get("scaling_points", member.get("scaling_points", 0))),
+                )
+                current_scaling_points = int(base_scaling_points or 0)
             except (TypeError, ValueError):
                 current_scaling_points = int(source_character.get("scaling_points", 0) or 0)
 
@@ -1850,7 +1912,7 @@ class ResetStatsModal(discord.ui.Modal, title="Reset Stats"):
         conn = await get_async_connection()
         try:
             async with conn.execute(
-                "SELECT gacha_parties FROM players WHERE player_id = ?",
+                "SELECT gacha_parties, gacha_collection FROM players WHERE player_id = ?",
                 (self.user_id,)
             ) as cursor:
                 row = await cursor.fetchone()
