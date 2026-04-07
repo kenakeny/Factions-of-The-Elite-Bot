@@ -3238,7 +3238,8 @@ class AttackSelectionView(discord.ui.View):
                         turn_log.append(ability_message)
                     continue
                 if entry.get("type") == "status_turn":
-                    status_message = str(entry.get("message", "")).strip()
+                    raw_status_message = entry.get("message")
+                    status_message = str(raw_status_message).strip() if raw_status_message is not None else ""
                     if status_message:
                         turn_log.append(self._round_effect_numbers(status_message))
                     if bool(entry.get("ko")):
