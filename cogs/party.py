@@ -3028,6 +3028,59 @@ class CharacterNavigationView(discord.ui.View):
         types = await gacha_db.get_character_types(character['id'])
         if types:
             description_lines.append(_format_wrapped_metadata_line("Types", types))
+
+        # Moveslots + current moveset should reflect this party member snapshot.
+        moveslots_value = character.get("moveslots", 1)
+        if isinstance(member, dict):
+            moveslots_value = member.get("moveslots", moveslots_value)
+        description_lines.append(f"**Moveslots:** {moveslots_value}")
+
+        display_moves: list[str] = []
+        member_moves = member.get("moves", []) if isinstance(member, dict) else []
+        if member_moves:
+            unique_moves = await gacha_db.get_character_specific_moves(int(character['id']))
+            all_basic_moves = await gacha_db.get_basic_moves()
+            all_moves = [*unique_moves, *all_basic_moves]
+
+            move_by_id: dict[int, dict[str, Any]] = {}
+            for move in all_moves:
+                if not isinstance(move, dict):
+                    continue
+                move_id_raw = move.get("id")
+                try:
+                    move_id = int(move_id_raw)
+                except (TypeError, ValueError):
+                    continue
+                move_by_id[move_id] = move
+
+            move_by_name = {
+                str(move.get("name")): move
+                for move in all_moves
+                if isinstance(move, dict) and move.get("name")
+            }
+
+            for member_move in member_moves:
+                move_name = None
+                if isinstance(member_move, int):
+                    move_data = move_by_id.get(member_move)
+                    move_name = move_data.get("name") if isinstance(move_data, dict) else None
+                elif isinstance(member_move, str):
+                    move_data = None
+                    if member_move.strip().isdigit():
+                        move_data = move_by_id.get(int(member_move.strip()))
+                    if not isinstance(move_data, dict):
+                        move_data = move_by_name.get(member_move)
+                    move_name = move_data.get("name") if isinstance(move_data, dict) else member_move
+
+                if isinstance(move_name, str) and move_name.strip():
+                    display_moves.append(move_name.strip())
+
+        if display_moves:
+            description_lines.append("**Current Moveset:**")
+            for move_name in display_moves:
+                description_lines.append(f"• {move_name}")
+        else:
+            description_lines.append("**Current Moveset:** None")
         
         # Moveslots - check collection for user's upgrades
         moveslots = character.get('moveslots', 1)  # Base from gacha_db
@@ -3698,12 +3751,6 @@ class TrainingBattleView(discord.ui.View):
 
         # Create persistent BattleState for this battle.
         self.battle_state = runtime_payload["battle_state"]
-
-        # Seed pre-battle opening flavor without creating a turn header block.
-        pre_battle_flavor = collect_training_initial_flavor_lines(self.battle_state)
-        if pre_battle_flavor:
-            for line in pre_battle_flavor:
-                self._append_battle_log(line)
 
         # Abilities are already loaded and applied in _begin_training before creating this view
         # They were passed as character_abilities parameter and applied to self.character and self.opponent

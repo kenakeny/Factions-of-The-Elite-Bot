@@ -397,7 +397,7 @@ def build_training_battle_end_embed(
     resolved_character_name = character_name or "Character"
 
     if is_training_battle and not player_won:
-        outcome_text = f"{resolved_character_name}'s **{training_stat_display}** does not increase after a loss."
+        outcome_text = f"*{resolved_character_name}'s **{training_stat_display}** does not increase after a loss.*"
     elif is_training_battle and player_won and training_result and int(training_result.get("refund", 0) or 0) > 0:
         outcome_text = (
             f"*{resolved_character_name}'s **{training_stat_display}** was only increased by *"
