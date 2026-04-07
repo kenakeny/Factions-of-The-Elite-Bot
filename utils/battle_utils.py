@@ -289,7 +289,8 @@ class BattleState:
             return
         
         # Check if this is the same move by the same character as last turn
-        last_move_info = self.last_move_by_character.get(str(actor.get("id", id(actor))))
+        actor_key = self.get_character_key(actor)
+        last_move_info = self.last_move_by_character.get(actor_key)
         
         if last_move_info and last_move_info.get("id") == move_id:
             # Consecutive use of same move
@@ -297,15 +298,29 @@ class BattleState:
         else:
             # Different move or first move by this character
             self.consecutive_move_count[move_id] = 1
-            self.last_move_by_character[str(actor.get("id", id(actor)))] = move
+            self.last_move_by_character[actor_key] = move
     
     def get_consecutive_move_count(self, move_id: int) -> int:
         """Get how many times a move has been used consecutively."""
         return self.consecutive_move_count.get(move_id, 0)
 
     def get_character_key(self, character: Dict[str, Any]) -> str:
-        """Return the stable runtime key for a battle character."""
-        return str(character.get("id", id(character)))
+        """Return a side-scoped runtime key for a battle character.
+
+        Mirror battles can place the same base character id on both sides, so keys
+        must include side context to avoid cross-side state collisions.
+        """
+        if character in self.player_active or character in self.player_bench:
+            side = "player"
+        elif character in self.opponent_active or character in self.opponent_bench:
+            side = "opponent"
+        else:
+            side = "unknown"
+
+        char_id = character.get("id") if isinstance(character, dict) else None
+        if char_id is None:
+            return f"{side}:runtime:{id(character)}"
+        return f"{side}:id:{char_id}:runtime:{id(character)}"
 
     def ensure_move_runtime_state(self, character: Dict[str, Any], move: Dict[str, Any]) -> Dict[str, Any]:
         """Create or retrieve the runtime state bucket for a character's move."""
@@ -3268,7 +3283,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
         queued_move = queued_action.get("move")
         if not isinstance(queued_character, dict) or not isinstance(queued_move, dict):
             continue
-        planned_moves_by_character[str(queued_character.get("id", id(queued_character)))] = queued_move
+        planned_moves_by_character[battle_state.get_character_key(queued_character)] = queued_move
     
 
     # STEP 6: Execute each action in order

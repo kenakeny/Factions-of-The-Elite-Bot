@@ -1084,7 +1084,7 @@ class ConditionalFail(BaseEffect):
 
                 # Protect-family consecutive fail is shared across all protect moves.
                 if is_protect_family_move:
-                    user_id = user.get("id", id(user))
+                    user_key = battle_state.get_character_key(user)
                     last_user_move = None
                     for history_entry in reversed(getattr(battle_state, "move_history", [])):
                         if not isinstance(history_entry, dict):
@@ -1092,7 +1092,7 @@ class ConditionalFail(BaseEffect):
                         actor = history_entry.get("actor")
                         if not isinstance(actor, dict):
                             continue
-                        if actor.get("id", id(actor)) != user_id:
+                        if battle_state.get_character_key(actor) != user_key:
                             continue
                         last_user_move = history_entry.get("move")
                         break
@@ -1126,7 +1126,7 @@ class ConditionalFail(BaseEffect):
             # Prefer this turn's planned move when available, with last-move fallback.
             target = context.get("target") if context else None
             if target:
-                target_key = str(target.get("id", id(target)))
+                target_key = battle_state.get_character_key(target)
 
                 planned_moves = context.get("planned_moves_by_character") if isinstance(context, dict) else None
                 candidate_move = None
@@ -1413,7 +1413,7 @@ class Delayed(BaseEffect):
         context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         user_name = self.get_name(user)
-        user_id = user.get("id") if isinstance(user, dict) else None
+        user_key = battle_state.get_character_key(user) if isinstance(user, dict) else None
         delayed_entries = getattr(battle_state, "delayed_effects", [])
         if isinstance(delayed_entries, list):
             for scheduled in delayed_entries:
@@ -1429,11 +1429,11 @@ class Delayed(BaseEffect):
                     continue
 
                 scheduled_user = scheduled.get("user")
-                same_user = False
-                if user_id is not None and isinstance(scheduled_user, dict):
-                    same_user = scheduled_user.get("id") == user_id
-                elif isinstance(scheduled_user, dict):
-                    same_user = scheduled_user is user
+                same_user = (
+                    user_key is not None
+                    and isinstance(scheduled_user, dict)
+                    and battle_state.get_character_key(scheduled_user) == user_key
+                )
 
                 if same_user:
                     return {
