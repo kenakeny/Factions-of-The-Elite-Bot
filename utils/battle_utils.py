@@ -9,7 +9,6 @@ import copy
 from typing import List, Dict, Any, Optional, TYPE_CHECKING
 from data_utils.gacha_database import get_type_info, get_move_by_id, get_move_by_name
 import inspect
-from effects.ability_effects import AbilityFactory
 from effects.move_effects import EffectFactory
 from effects import hazard_effects, status_effects
 
@@ -1921,6 +1920,8 @@ def apply_character_abilities_to_active_effects(
 
 def _resolve_runtime_ability_instance(effect: Dict[str, Any], battle_state) -> Optional[Any]:
     """Resolve and cache an ability class instance for an active effect entry."""
+    from effects.ability_effects import AbilityFactory
+
     effect_type = effect.get("type") or effect.get("effect_type")
     if not effect_type or effect_type not in AbilityFactory.EFFECT_REGISTRY:
         return None
