@@ -603,8 +603,15 @@ def build_status_application_message(
     return f"{target_names} {status_phrase}{duration_suffix}!"
 
 
-def build_status_cure_message(user_name: str, target_name: str, status_value: Any) -> str:
-    """Build flavor text for status cure events."""
+def build_status_cure_message(
+    user_name: str,
+    target_name: str,
+    status_value: Any,
+    same_user_target: bool = False,
+) -> str:
+    """Build flavor text for status cure events (always gender-neutral)."""
     status_name = get_cured_status_display_name(status_value)
-    return f"{user_name} cured {target_name} of her {status_name}!"
+    if same_user_target:
+        return f"{user_name} was cured of their {status_name}!"
+    return f"{user_name} cured {target_name} of their {status_name}!"
 

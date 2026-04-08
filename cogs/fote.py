@@ -469,10 +469,10 @@ class FOTECog(commands.Cog):
             )
         )
 
-    # ===================== CHALLANGE =====================
+    # ===================== CHALLENGE =====================
 
     @app_commands.command(
-        name="challange",
+        name="challenge",
         description="Challenge a face card holder (Consumes 1 Ace)"
     )
     @app_commands.choices(
@@ -564,6 +564,21 @@ class FOTECog(commands.Cog):
         guild = interaction.guild
         target_member = guild.get_member(target_id)
         channel = guild.get_channel(FACTION_CHAT_CHANNEL_ID)
+
+        if target_member is None:
+            await conn.close()
+            await interaction.response.send_message(
+                "Could not find the target player.",
+                ephemeral=True
+            )
+            return
+
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.response.send_message(
+                "Challenge channel not found.",
+                ephemeral=True
+            )
+            return
 
         thread = await channel.create_thread(
             name=f"Challenge: {challenger.display_name} vs {target_member.display_name}",

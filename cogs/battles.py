@@ -44,12 +44,14 @@ from utils.battle_utils import (
     BattleState,
     apply_character_abilities_to_active_effects,
     calculate_damage,
+    character_combat_key,
     call_field_triggers,
     call_hp_requirement_triggers,
     call_switch_in_triggers,
     can_character_act,
     execute_battle_turn,
     extract_primary_target_tokens,
+    _apply_switch_in_hazards,
     move_has_attack_tag,
     move_has_tag,
     resolve_training_battle_outcome_payload,
@@ -471,7 +473,7 @@ def build_training_action_blurb(
         return f"{action_verb} {aoe_scope_text}"
 
     target = action_data.get("target")
-    is_self_target = isinstance(target, dict) and str(target.get("id", id(target))) == str(character.get("id", id(character)))
+    is_self_target = isinstance(target, dict) and character_combat_key(target) == character_combat_key(character)
     if is_self_target:
         return action_verb
 
@@ -500,7 +502,7 @@ def build_training_action_selection_embed(
     lines: list[str] = []
     for idx, character in enumerate(active_characters, start=1):
         char_name = str(character.get("name", f"Character {idx}"))
-        char_id = str(character.get("id", id(character)))
+        char_id = character_combat_key(character)
         is_ready = char_id in selected_action_character_ids
         status = "✅" if is_ready else "❌"
         action_blurb = build_training_action_blurb(
@@ -1498,7 +1500,7 @@ class ActionCharacterSelectionView(discord.ui.View):
                 break
 
         has_valid_selected_character = isinstance(selected_char_id, str) and any(
-            str(character.get("id", id(character))) == selected_char_id
+            character_combat_key(character) == selected_char_id
             for character in self.active_characters
             if isinstance(character, dict)
         )
@@ -1514,7 +1516,7 @@ class ActionCharacterSelectionView(discord.ui.View):
                 character
                 for character in self.active_characters
                 if isinstance(character, dict)
-                and str(character.get("id", id(character))) == selected_char_id
+                and character_combat_key(character) == selected_char_id
             ),
             None,
         )
@@ -1782,7 +1784,7 @@ class ActionCharacterSelectionView(discord.ui.View):
                     "move": cpu_move,
                     "target": cpu_target,
                     "actor_id": "cpu",
-                    "target_id": str(cpu_target.get("id", "cpu_target")) if isinstance(cpu_target, dict) else "cpu_target",
+                    "target_id": character_combat_key(cpu_target) if isinstance(cpu_target, dict) else "cpu_target",
                     "available_moves": list(self.action_cpu_moves),
                 }
             )
@@ -1874,7 +1876,7 @@ class ActionCharacterSelect(discord.ui.Select):
 
         options: list[discord.SelectOption] = []
         for idx, character in enumerate(active_characters, start=1):
-            char_id = str(character.get("id", id(character)))
+            char_id = character_combat_key(character)
             char_name = str(character.get("name", f"Character {idx}"))
             is_default = char_id == default_char_id
             options.append(discord.SelectOption(label=char_name, value=char_id, default=is_default))
@@ -1897,7 +1899,7 @@ class ActionCharacterSelect(discord.ui.Select):
             return
 
         selected_char_id = self.values[0]
-        selected_character = next((char for char in self.active_characters if str(char.get("id", id(char))) == selected_char_id), None)
+        selected_character = next((char for char in self.active_characters if character_combat_key(char) == selected_char_id), None)
         if not isinstance(selected_character, dict):
             await interaction.response.send_message("❌ Invalid character selection.", ephemeral=True)
             return
@@ -1933,7 +1935,7 @@ class ActionCharacterSelect(discord.ui.Select):
             await interaction.response.send_message("❌ No character selected.", ephemeral=True)
             return
 
-        selected_character = next((char for char in self.active_characters if str(char.get("id", id(char))) == self.currently_editing_char_id), None)
+        selected_character = next((char for char in self.active_characters if character_combat_key(char) == self.currently_editing_char_id), None)
         if not selected_character:
             await interaction.response.send_message("❌ Character not found.", ephemeral=True)
             return
@@ -1965,9 +1967,9 @@ class ActionCharacterSelect(discord.ui.Select):
             move for move in (getattr(self.battle_view, "player_moves", []) or [])
             if isinstance(move, dict)
         ]
-        selected_character_key = str(selected_character.get("id", id(selected_character)))
+        selected_character_key = character_combat_key(selected_character)
         context_character = self.selection_view.action_character if isinstance(self.selection_view.action_character, dict) else None
-        context_character_key = str(context_character.get("id", id(context_character))) if isinstance(context_character, dict) else None
+        context_character_key = character_combat_key(context_character) if isinstance(context_character, dict) else None
         is_context_character = context_character_key == selected_character_key and context_character_key is not None
 
         if resolved_moves_loaded:
@@ -2000,7 +2002,7 @@ class ActionCharacterSelect(discord.ui.Select):
             await interaction.response.send_message("❌ No character selected.", ephemeral=True)
             return
 
-        selected_character = next((char for char in self.active_characters if str(char.get("id", id(char))) == self.currently_editing_char_id), None)
+        selected_character = next((char for char in self.active_characters if character_combat_key(char) == self.currently_editing_char_id), None)
         if not isinstance(selected_character, dict):
             await interaction.response.send_message("❌ Character not found.", ephemeral=True)
             return
@@ -2057,7 +2059,7 @@ class SwitchSelectionView(discord.ui.View):
         options: list[discord.SelectOption] = []
         for index, target in enumerate(self.switch_targets, start=1):
             target_name = str(target.get("name") or f"Character {index}")
-            target_id = str(target.get("id", id(target)))
+            target_id = character_combat_key(target)
             options.append(discord.SelectOption(label=target_name[:100], value=target_id))
 
         self.target_select = discord.ui.Select(
@@ -2109,7 +2111,7 @@ class SwitchSelectionView(discord.ui.View):
 
         selected_target_id = self.target_select.values[0]
         selected_target = next(
-            (target for target in self.switch_targets if str(target.get("id", id(target))) == selected_target_id),
+            (target for target in self.switch_targets if character_combat_key(target) == selected_target_id),
             None,
         )
         if not isinstance(selected_target, dict):
@@ -2119,7 +2121,7 @@ class SwitchSelectionView(discord.ui.View):
         # Acknowledge immediately to avoid the interaction timing out while we update other UI messages.
         await interaction.response.defer()
 
-        acting_character_id = str(self.acting_character.get("id", id(self.acting_character)))
+        acting_character_id = character_combat_key(self.acting_character)
         self.action_selection_view.selected_action_character_ids.add(acting_character_id)
         if acting_character_id in self.action_selection_view.selected_action_character_order:
             self.action_selection_view.selected_action_character_order.remove(acting_character_id)
@@ -2216,7 +2218,7 @@ class ForcedSwitchSelectionView(discord.ui.View):
         options: list[discord.SelectOption] = []
         for index, target in enumerate(self.switch_targets, start=1):
             target_name = str(target.get("name") or f"Character {index}")
-            target_id = str(target.get("id", id(target)))
+            target_id = character_combat_key(target)
             options.append(discord.SelectOption(label=target_name[:100], value=target_id))
 
         self.target_select = discord.ui.Select(
@@ -2265,7 +2267,7 @@ class ForcedSwitchSelectionView(discord.ui.View):
 
         selected_target_id = self.target_select.values[0]
         selected_target = next(
-            (target for target in self.switch_targets if str(target.get("id", id(target))) == selected_target_id),
+            (target for target in self.switch_targets if character_combat_key(target) == selected_target_id),
             None,
         )
         if not isinstance(selected_target, dict):
@@ -2330,6 +2332,8 @@ class ForcedSwitchSelectionView(discord.ui.View):
             opening_effect_results: list[dict[str, Any]] = []
             try:
                 opening_effect_results.extend(await call_switch_in_triggers(selected_target, self.battle_view.battle_state))
+                opening_effect_results.extend(_apply_switch_in_hazards(selected_target, self.battle_view.battle_state))
+                opening_effect_results.extend(_apply_switch_in_hazards(selected_target, self.battle_view.battle_state))
                 opening_effect_results.extend(await call_field_triggers(self.battle_view.battle_state))
             except Exception:
                 opening_effect_results = []
@@ -2687,7 +2691,7 @@ class AttackSelectionView(discord.ui.View):
             elif target is self.opponent:
                 candidates.append(("cpu", target, self.opponent.get("name", "CPU"), role))
             else:
-                target_id = str(target.get("id", id(target)))
+                target_id = character_combat_key(target)
                 candidates.append((target_id, target, target.get("name", f"Target {target_id}"), role))
 
         if not candidates:
@@ -3286,11 +3290,11 @@ class AttackSelectionView(discord.ui.View):
             for character in self.battle_state.get_all_characters():
                 if not isinstance(character, dict):
                     continue
-                target_name_map[str(character.get("id", id(character)))] = str(character.get("name") or "Unknown")
+                target_name_map[character_combat_key(character)] = str(character.get("name") or "Unknown")
         if isinstance(self.character, dict):
-            target_name_map[str(self.character.get("id", id(self.character)))] = player_name
+            target_name_map[character_combat_key(self.character)] = player_name
         if isinstance(self.opponent, dict):
-            target_name_map[str(self.opponent.get("id", id(self.opponent)))] = cpu_name
+            target_name_map[character_combat_key(self.opponent)] = cpu_name
 
         turn_log: list[str] = []
         turn_header = f"**Turn {self.battle_view.turn}**"
@@ -3320,7 +3324,7 @@ class AttackSelectionView(discord.ui.View):
                 except Exception:
                     pass
 
-            return str(character_payload.get("id", id(character_payload)))
+            return character_combat_key(character_payload)
 
         results_by_actor: dict[str, list[dict]] = {}
         results_by_actor_character: dict[tuple[str, str], list[dict]] = {}
@@ -3452,6 +3456,11 @@ class AttackSelectionView(discord.ui.View):
                 effect for effect in effect_results
                 if not (isinstance(effect, dict) and str(effect.get("type", "")).strip().lower() == "ability_trigger")
             ]
+            has_non_damaging_conditional_ko = any(
+                isinstance(effect, dict)
+                and str(effect.get("type", "")).strip().lower() == "conditional_ko"
+                for effect in move_effect_results
+            ) and not is_damaging_move
 
             repeated_pass_messages: dict[int, dict[str, list[str]]] = {}
             repeated_pass_entries: set[int] = set()
@@ -3560,7 +3569,7 @@ class AttackSelectionView(discord.ui.View):
             if isinstance(target_summaries, list) and target_summaries:
                 enemy_side = self.battle_state.opponent_active if actor_id == "player" else self.battle_state.player_active
                 enemy_target_ids = {
-                    str(character.get("id", id(character)))
+                    character_combat_key(character)
                     for character in enemy_side
                     if isinstance(character, dict)
                 }
@@ -3577,7 +3586,7 @@ class AttackSelectionView(discord.ui.View):
                     move_name,
                     include_damage=is_damaging_move,
                     include_ko=False,
-                    include_effectiveness=is_damaging_move or has_enemy_target,
+                    include_effectiveness=(is_damaging_move or has_enemy_target) and not has_non_damaging_conditional_ko,
                     per_pass_effect_messages=repeated_pass_messages if repeated_pass_messages else None,
                 )
             else:
@@ -3729,7 +3738,7 @@ class AttackSelectionView(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
 
         if self.action_selection_view:
-            acting_character_id = str(self.character.get("id", id(self.character)))
+            acting_character_id = character_combat_key(self.character)
             self.action_selection_view.selected_action_character_ids.add(acting_character_id)
             if acting_character_id in self.action_selection_view.selected_action_character_order:
                 self.action_selection_view.selected_action_character_order.remove(acting_character_id)
@@ -3812,7 +3821,7 @@ class AttackSelectionView(discord.ui.View):
                 "move": cpu_move,
                 "target": cpu_target,
                 "actor_id": "cpu",
-                "target_id": str(cpu_target.get("id", "cpu_target")) if isinstance(cpu_target, dict) else "cpu_target",
+                "target_id": character_combat_key(cpu_target) if isinstance(cpu_target, dict) else "cpu_target",
                 "available_moves": list(self.battle_view.cpu_moves),
             },
         ]
@@ -3840,7 +3849,7 @@ class AttackSelectionView(discord.ui.View):
         # Define a callback for continuing to the next turn after potential forced switches
         async def continue_turn():
             self.battle_view.player_action_selected = True
-            acting_character_id = str(self.character.get("id", id(self.character)))
+            acting_character_id = character_combat_key(self.character)
             self.battle_view.selected_action_character_ids.add(acting_character_id)
 
             log_embed, battle_embed, actions_embed = self.battle_view.create_battle_embeds(self.battle_view.battle_user)
@@ -4107,6 +4116,12 @@ def build_training_stats_embed(
     battle_state: Any,
 ) -> discord.Embed:
     """Build a stats embed for one active field character."""
+    def _coerce_int(value: Any) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
     active_status = character.get("active_status")
     status_prefix = ""
     if active_status:
@@ -4141,6 +4156,12 @@ def build_training_stats_embed(
     if ability_names:
         embed.add_field(name="Ability", value=_wrap_list_values_by_chars(ability_names), inline=False)
 
+    support_bonus_percent = 0
+    if is_player:
+        support_bonus_percent = max(0, int(character.get("support_bonus_percent", 0) or 0))
+    if support_bonus_percent > 0:
+        embed.add_field(name="Support Bonus", value=f"+{support_bonus_percent}%", inline=True)
+
     if move_list:
         move_lines = [_format_training_stats_move_line(character, move, battle_state) for move in move_list]
         embed.add_field(name="Moveset", value="\n".join(move_lines), inline=False)
@@ -4153,9 +4174,21 @@ def build_training_stats_embed(
     else:
         embed.add_field(name="Stat Changes", value="No active boosts", inline=False)
 
+    stats_character = character
+    if support_bonus_percent > 0 and not bool(character.get("_support_bonus_applied", False)):
+        # Some battle flows keep support as metadata only; apply for stats display.
+        stats_character = dict(character)
+        for stat_key in ("hp", "initiative", "physical", "mental", "social", "manipulation", "adaptability"):
+            base_value = _coerce_int(stats_character.get(stat_key))
+            if base_value is None:
+                continue
+            boosted_value = max(1, int(round(base_value * (1 + (support_bonus_percent / 100.0)))))
+            stats_character.setdefault(f"{stat_key}_without_support", base_value)
+            stats_character[stat_key] = boosted_value
+
     try:
         active_stat_boosts = character.get("stat_boosts") or {}
-        stats_table = construct_stat_table(character, show_gain=False, round_scaling=True, stat_boosts=active_stat_boosts)
+        stats_table = construct_stat_table(stats_character, show_gain=False, round_scaling=True, stat_boosts=active_stat_boosts)
         embed.add_field(name="Current Stats", value=f"```prolog\n{stats_table}```", inline=False)
     except Exception:
         embed.add_field(name="Current Stats", value="Stats unavailable", inline=False)
@@ -4590,13 +4623,8 @@ class OneVOneBattleView(discord.ui.View):
             character = challenger_live
             opponent = challengee_live
 
-        battle_state = BattleState(
-            battle_format="single",
-            player_active=[character],
-            opponent_active=[opponent],
-            player_bench=[],
-            opponent_bench=[],
-        )
+        # Reuse the live runtime state so cooldown/disable availability is accurate.
+        battle_state = self.battle_state
 
         player_moves = await self._resolve_character_moves(character, fallback_id_prefix="p_move")
         cpu_moves = await self._resolve_character_moves(opponent, fallback_id_prefix="o_move")
@@ -4704,13 +4732,19 @@ class OneVOneBattleView(discord.ui.View):
         for line in outcome_payload.get("lines_to_append", []):
             self._append_battle_log(str(line))
 
-        await self._persist_pvp_outcome_stats(outcome_payload)
+        try:
+            await self._persist_pvp_outcome_stats(outcome_payload)
+        except Exception as exc:
+            # Persist failures should not block end-of-battle UX.
+            print(f"Error persisting PvP outcome stats: {exc}")
 
-        if self.battle_message is not None and self.battle_user is not None:
+        if self.battle_message is not None:
             for item in self.children:
-                item.disabled = True
+                if hasattr(item, "disabled"):
+                    cast(Any, item).disabled = True
 
-            log_embed, battle_embed, actions_embed = self.create_battle_embeds(self.battle_user)
+            render_user = self.battle_user or self.challenger_user or self.challengee_user
+            log_embed, battle_embed, actions_embed = self.create_battle_embeds(render_user)
             self._set_act_button_disabled(True)
             await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
             await asyncio.sleep(5)
@@ -5124,7 +5158,7 @@ class OneVOneBattleView(discord.ui.View):
                         "move": move,
                         "target": target,
                         "actor_id": actor_id,
-                        "target_id": action_data.get("target_id") or str(target.get("id", "target")),
+                        "target_id": action_data.get("target_id") or character_combat_key(target),
                         "available_moves": list(action_data.get("available_moves", [])),
                         "action_type": action_data.get("action_type"),
                         "switch_target": action_data.get("switch_target"),
@@ -5620,13 +5654,13 @@ class SinglesBattleView(OneVOneBattleView):
         rendered_ids: set[str] = set()
         for active_character in active:
             if isinstance(active_character, dict):
-                rendered_ids.add(str(active_character.get("id", id(active_character))))
+                rendered_ids.add(character_combat_key(active_character))
 
         reserve_lines: list[str] = []
         for character in full_roster:
             if not isinstance(character, dict):
                 continue
-            character_key = str(character.get("id", id(character)))
+            character_key = character_combat_key(character)
             if character_key in rendered_ids:
                 continue
             rendered_ids.add(character_key)

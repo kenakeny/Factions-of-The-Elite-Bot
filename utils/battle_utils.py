@@ -33,6 +33,38 @@ TRAINING_SUPPORT_NEUTRAL_STAT_KEYS: Dict[str, tuple[str, ...]] = {
     "adaptability": ("base_adaptability", "raw_adaptability", "adaptability_base", "adaptability_without_support", "adaptability_pre_support"),
 }
 
+CHARACTER_OWNER_KEYS: tuple[str, ...] = ("user_id", "owner_user_id", "owner_id", "player_id", "_owner_token")
+
+
+def _normalize_owner_token(raw_owner: Any, *, side_hint: str | None = None) -> str:
+    if raw_owner not in (None, ""):
+        return str(raw_owner)
+
+    normalized_side = str(side_hint or "").strip().lower()
+    if normalized_side in {"player", "opponent"}:
+        return f"cpu:{normalized_side}"
+    return "cpu"
+
+
+def resolve_character_owner_token(character: Dict[str, Any], *, side_hint: str | None = None) -> str:
+    if not isinstance(character, dict):
+        return _normalize_owner_token(None, side_hint=side_hint)
+
+    for key in CHARACTER_OWNER_KEYS:
+        candidate = character.get(key)
+        if candidate not in (None, ""):
+            return _normalize_owner_token(candidate, side_hint=side_hint)
+
+    return _normalize_owner_token(None, side_hint=side_hint)
+
+
+def character_combat_key(character: Dict[str, Any], *, side_hint: str | None = None) -> str:
+    owner_token = resolve_character_owner_token(character, side_hint=side_hint)
+    char_id = character.get("id") if isinstance(character, dict) else None
+    if char_id is not None:
+        return f"{owner_token}:id:{char_id}"
+    return f"{owner_token}:runtime:{id(character)}"
+
 if TYPE_CHECKING:
     from effects.ability_effects import BaseAbility
     from effects.move_effects import BaseEffect
@@ -100,6 +132,9 @@ class BattleState:
         self.player_bench = player_bench or []
         self.opponent_bench = opponent_bench or []
 
+        self._stamp_and_validate_side_roster("player", [*self.player_active, *self.player_bench])
+        self._stamp_and_validate_side_roster("opponent", [*self.opponent_active, *self.opponent_bench])
+
         self.turn_count = 1
         self.move_history: List[Dict[str, Any]] = []
         self.last_move_by_character: Dict[str, Dict[str, Any]] = {}
@@ -133,6 +168,32 @@ class BattleState:
     def get_all_characters(self) -> List[Dict[str, Any]]:
         """Get all characters in the battle (active + bench)."""
         return self.player_active + self.opponent_active + self.player_bench + self.opponent_bench
+
+    def _stamp_and_validate_side_roster(self, side: str, roster: List[Dict[str, Any]]) -> None:
+        """Annotate owner tokens and reject duplicate char IDs for one owner."""
+        default_owner = _normalize_owner_token(
+            self._resolve_side_user_id(roster, default_id=None),
+            side_hint=side,
+        )
+
+        seen_owner_char: set[tuple[str, str]] = set()
+        for character in roster:
+            if not isinstance(character, dict):
+                continue
+
+            owner_token = resolve_character_owner_token(character, side_hint=side)
+            if owner_token == _normalize_owner_token(None, side_hint=side):
+                owner_token = default_owner
+            character["_owner_token"] = owner_token
+
+            char_id = character.get("id")
+            if char_id is None:
+                continue
+
+            dup_key = (owner_token, str(char_id))
+            if dup_key in seen_owner_char:
+                raise ValueError(f"Duplicate character id '{char_id}' for owner '{owner_token}' is not allowed.")
+            seen_owner_char.add(dup_key)
 
     @staticmethod
     def _resolve_side_user_id(characters: List[Dict[str, Any]], default_id: Any = "cpu") -> Any:
@@ -305,22 +366,19 @@ class BattleState:
         return self.consecutive_move_count.get(move_id, 0)
 
     def get_character_key(self, character: Dict[str, Any]) -> str:
-        """Return a side-scoped runtime key for a battle character.
-
-        Mirror battles can place the same base character id on both sides, so keys
-        must include side context to avoid cross-side state collisions.
-        """
-        if character in self.player_active or character in self.player_bench:
+        """Return an owner-aware key for a battle character."""
+        if any(isinstance(active_char, dict) and active_char is character for active_char in self.player_active):
             side = "player"
-        elif character in self.opponent_active or character in self.opponent_bench:
+        elif any(isinstance(bench_char, dict) and bench_char is character for bench_char in self.player_bench):
+            side = "player"
+        elif any(isinstance(active_char, dict) and active_char is character for active_char in self.opponent_active):
+            side = "opponent"
+        elif any(isinstance(bench_char, dict) and bench_char is character for bench_char in self.opponent_bench):
             side = "opponent"
         else:
             side = "unknown"
 
-        char_id = character.get("id") if isinstance(character, dict) else None
-        if char_id is None:
-            return f"{side}:runtime:{id(character)}"
-        return f"{side}:id:{char_id}:runtime:{id(character)}"
+        return character_combat_key(character, side_hint=side)
 
     def ensure_move_runtime_state(self, character: Dict[str, Any], move: Dict[str, Any]) -> Dict[str, Any]:
         """Create or retrieve the runtime state bucket for a character's move."""
@@ -512,9 +570,7 @@ class BattleState:
         """
         states = {}
         for character in self.get_all_characters():
-            # Use a unique identifier for the character
-            char_id = character.get("id", id(character))
-            states[char_id] = copy.deepcopy(character)
+            states[self.get_character_key(character)] = copy.deepcopy(character)
         
         self.character_state_history.append({
             "turn": self.turn_count,
@@ -551,9 +607,9 @@ class BattleState:
             snapshot = self.character_state_history[0]
         
         # Get character's state from that snapshot
-        char_id = character.get("id", id(character))
-        if char_id in snapshot["states"]:
-            return copy.deepcopy(snapshot["states"][char_id])
+        char_key = self.get_character_key(character)
+        if char_key in snapshot["states"]:
+            return copy.deepcopy(snapshot["states"][char_key])
         
         return None
     
@@ -1487,6 +1543,16 @@ def _extract_primary_target_tokens(move: Dict[str, Any]) -> List[str]:
             if effect_type in {"stat_boost", "heal", "extra_turn"}:
                 return ["self"]
 
+    # Attack-tagged moves should not inherit self/allies targeting solely from
+    # secondary utility effects (e.g., drain heal on Healing Blow).
+    if normalized_tokens and _move_has_attack_tag(move):
+        normalized_token_set = set(normalized_tokens)
+        has_enemy_scope = bool(
+            normalized_token_set & {"target", "enemies", "attacker", "all"}
+        )
+        if not has_enemy_scope and normalized_token_set.issubset({"self", "allies"}):
+            return ["target"]
+
     if not normalized_tokens:
         return ["target"]
 
@@ -2107,9 +2173,9 @@ async def call_switch_in_triggers(character: Dict[str, Any], battle_state) -> Li
 
 def _get_character_side(character: Dict[str, Any], battle_state) -> Optional[str]:
     """Return 'player' or 'opponent' for a character currently active in battle."""
-    if character in battle_state.player_active:
+    if any(isinstance(active_char, dict) and active_char is character for active_char in getattr(battle_state, "player_active", [])):
         return "player"
-    if character in battle_state.opponent_active:
+    if any(isinstance(active_char, dict) and active_char is character for active_char in getattr(battle_state, "opponent_active", [])):
         return "opponent"
     return None
 
@@ -2265,8 +2331,9 @@ def _apply_action_status_modifiers(
     # Charm: 30% chance to fail when attacking the charmer.
     if active_status == "charm" and isinstance(adjusted_defender, dict):
         charmer_id = status_info.get("charmer_id") or status_info.get("source_id")
+        defender_key = _character_action_key(adjusted_defender)
         defender_id = adjusted_defender.get("id", id(adjusted_defender))
-        if charmer_id is not None and defender_id == charmer_id:
+        if charmer_id is not None and (defender_id == charmer_id or defender_key == str(charmer_id)):
             try:
                 fail_chance = float(status_info.get("charmer_fail_chance", 0.3))
             except (TypeError, ValueError):
@@ -2300,9 +2367,24 @@ def _extract_bypass_types(parsed_effects: List[Any]) -> set[str]:
     return bypass_types
 
 
+def _move_has_never_miss_effect(move: Dict[str, Any]) -> bool:
+    """Return True when the move itself grants guaranteed hit resolution."""
+    effects_json = move.get("effects", "[]")
+    try:
+        effects = json.loads(effects_json)
+    except Exception:
+        return False
+
+    if not isinstance(effects, list):
+        return False
+
+    return any(isinstance(effect, dict) and effect.get("type") == "never_miss" for effect in effects)
+
+
 def _apply_protection_to_damage(
     attacker: Dict[str, Any],
     defender: Dict[str, Any],
+    move: Dict[str, Any],
     damage: int,
     bypass_types: set[str],
 ) -> tuple[int, bool, Optional[str]]:
@@ -2311,10 +2393,18 @@ def _apply_protection_to_damage(
         return 0, False, None
 
     ignore_protection = "protection" in bypass_types
+    has_move_never_miss = _move_has_never_miss_effect(move)
+    has_attacker_never_miss = any(
+        isinstance(effect, dict) and effect.get("type") == "never_miss"
+        for effect in attacker.get("active_effects", [])
+    )
 
     guard_info = defender.get("protect_guard")
     if not ignore_protection and isinstance(guard_info, dict):
-        if int(guard_info.get("duration", 0)) > 0:
+        guard_source = str(guard_info.get("source_move_name", "") or "").strip().lower()
+        if guard_source == "plead" and (has_move_never_miss or has_attacker_never_miss):
+            pass
+        elif int(guard_info.get("duration", 0)) > 0:
             return 0, True, "guard"
 
     reduction_info = defender.get("protect_damage_reduction")
@@ -2335,11 +2425,41 @@ def _apply_protection_to_damage(
 
 def _resolve_character_side(character: Dict[str, Any], battle_state) -> str:
     """Resolve runtime side ownership for a character."""
-    if character in battle_state.player_active:
+    if any(isinstance(active_char, dict) and active_char is character for active_char in getattr(battle_state, "player_active", [])):
         return "player"
-    if character in battle_state.opponent_active:
+    if any(isinstance(active_char, dict) and active_char is character for active_char in getattr(battle_state, "opponent_active", [])):
         return "opponent"
     return "player"
+
+
+def _has_active_protection_state(character: Dict[str, Any]) -> bool:
+    """Return True when a character currently has any active protect-family state."""
+    if not isinstance(character, dict):
+        return False
+
+    for key in ("protect_guard", "protect_damage_reduction", "protect_redirection"):
+        state = character.get(key)
+        if not isinstance(state, dict):
+            continue
+        try:
+            duration = int(state.get("duration", 0) or 0)
+        except (TypeError, ValueError):
+            duration = 0
+        if duration > 0:
+            return True
+
+    return False
+
+
+def _side_has_active_protection_state(battle_state, side: str) -> bool:
+    """Return True when any active ally on the side has a protect-family state."""
+    side_key = str(side or "player").strip().lower()
+    if side_key == "opponent":
+        roster = getattr(battle_state, "opponent_active", [])
+    else:
+        roster = getattr(battle_state, "player_active", [])
+
+    return any(_has_active_protection_state(character) for character in roster if isinstance(character, dict))
 
 
 def _normalize_guard_on_fail_effects(raw_on_fail: Any) -> List[Dict[str, Any]]:
@@ -2610,7 +2730,11 @@ def _format_cleared_status_label(status_name: str) -> str:
 def _is_character_active_by_id(battle_state, character_id: Any) -> bool:
     """Check whether a character id is currently active in battle."""
     for character in battle_state.player_active + battle_state.opponent_active:
-        if isinstance(character, dict) and character.get("id", id(character)) == character_id:
+        if not isinstance(character, dict):
+            continue
+        if character.get("id", id(character)) == character_id:
+            return True
+        if _character_action_key(character) == str(character_id):
             return True
     return False
 
@@ -2650,6 +2774,11 @@ async def _process_turn_start_status_effects(battle_state) -> List[Dict[str, Any
     results: List[Dict[str, Any]] = []
     processed_ids: set[str] = set()
 
+    try:
+        current_turn = int(getattr(battle_state, "turn_count", 0) or 0)
+    except (TypeError, ValueError):
+        current_turn = 0
+
     for character in battle_state.player_active + battle_state.opponent_active:
         if not isinstance(character, dict):
             continue
@@ -2679,6 +2808,18 @@ async def _process_turn_start_status_effects(battle_state) -> List[Dict[str, Any
         status_name, status_obj = _build_status_instance(status_info)
         if not status_name or status_obj is None:
             continue
+
+        # DOT statuses can be resolved once at apply-time in the same turn.
+        # Skip duplicate same-turn processing in the end-of-turn status pass.
+        if status_name in {"burn", "poison", "toxic"}:
+            try:
+                dot_applied_turn = int(status_info.get("_dot_applied_turn", 0) or 0)
+            except (TypeError, ValueError):
+                dot_applied_turn = 0
+            if current_turn > 0 and dot_applied_turn == current_turn:
+                status_info.pop("_dot_applied_turn", None)
+                character["status_info"] = status_info
+                continue
 
         # Status durations are decremented during end-of-turn cleanup.
         if status_name == "flinch":
@@ -2728,7 +2869,7 @@ async def _process_turn_start_status_effects(battle_state) -> List[Dict[str, Any
             {
                 "type": "status_turn",
                 "triggered": True,
-                "target_id": character.get("id", id(character)),
+                "target_id": _character_action_key(character),
                 "target_name": character.get("name", "Target"),
                 "status": status_name,
                 "damage": damage,
@@ -2812,7 +2953,7 @@ async def _process_newly_inflicted_dot_statuses(battle_state) -> List[Dict[str, 
         if starting_duration > 0 and resolved_duration == starting_duration - 1:
             resolved_duration = starting_duration
         status_info["duration"] = resolved_duration
-        status_info.pop("inflicted_turn", None)
+        status_info["_dot_applied_turn"] = current_turn
 
         if isinstance(status_obj, status_effects.ToxicStatus):
             status_info["poison_counter"] = status_obj.poison_counter
@@ -2836,7 +2977,7 @@ async def _process_newly_inflicted_dot_statuses(battle_state) -> List[Dict[str, 
             {
                 "type": "status_turn",
                 "triggered": True,
-                "target_id": character.get("id", id(character)),
+                "target_id": _character_action_key(character),
                 "target_name": character.get("name", "Target"),
                 "status": resolved_status_name,
                 "damage": damage,
@@ -3092,7 +3233,7 @@ def _process_pending_revives(battle_state) -> List[Dict[str, Any]]:
         for candidate in battle_state.get_all_characters():
             if not isinstance(candidate, dict):
                 continue
-            if candidate.get("id", id(candidate)) == character_id:
+            if candidate.get("id", id(candidate)) == character_id or _character_action_key(candidate) == str(character_id):
                 character_obj = candidate
                 break
 
@@ -3233,15 +3374,16 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                 if isinstance(character, dict)
             ]
 
-        if isinstance(submitted_character, dict) and submitted_character in active_roster:
-            return submitted_character
+        if isinstance(submitted_character, dict):
+            for character in active_roster:
+                if character is submitted_character:
+                    return character
 
         if isinstance(submitted_character, dict):
-            submitted_id = submitted_character.get("id")
-            if submitted_id is not None:
-                for character in active_roster:
-                    if character.get("id") == submitted_id:
-                        return character
+            submitted_key = _character_action_key(submitted_character)
+            for character in active_roster:
+                if _character_action_key(character) == submitted_key:
+                    return character
 
         if len(active_roster) == 1:
             return active_roster[0]
@@ -3325,6 +3467,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
         defender = action['target']
         move = action['move']
         actor_id = action['actor_id']
+        attacker_side = _resolve_character_side(attacker, battle_state)
         action_status_messages: List[str] = []
 
         # Re-check right before execution so newly applied statuses (e.g. flinch)
@@ -3359,15 +3502,32 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             available_moves=action.get("available_moves"),
         )
 
-        # If a prior action switched this defender out, retarget to the current active opponent.
-        expected_targets = battle_state.opponent_active if actor_id == "player" else battle_state.player_active
-        if isinstance(defender, dict) and defender not in expected_targets:
-            live_expected_targets = [
-                target for target in expected_targets
-                if isinstance(target, dict) and int(target.get("hp", 0) or 0) > 0
-            ]
-            if live_expected_targets:
-                defender = live_expected_targets[0]
+        # If a prior action switched a selected enemy target out, retarget to a
+        # current active opponent. Do not retarget ally/self-targeting moves.
+        move_target_tokens = {
+            str(token).strip().lower()
+            for token in extract_primary_target_tokens(move)
+            if isinstance(token, str)
+        }
+        targets_opponents = bool(
+            move_target_tokens & {"target", "enemy", "opponent", "enemies", "opponents", "all_enemies", "all_opponents"}
+        )
+        targets_allies_or_self = bool(move_target_tokens & {"self", "user", "ally", "allies", "all_allies"})
+        should_retarget_enemy = targets_opponents and not targets_allies_or_self
+
+        if should_retarget_enemy:
+            expected_targets = battle_state.opponent_active if attacker_side == "player" else battle_state.player_active
+            defender_is_expected = any(
+                isinstance(target, dict) and target is defender
+                for target in expected_targets
+            )
+            if isinstance(defender, dict) and not defender_is_expected:
+                live_expected_targets = [
+                    target for target in expected_targets
+                    if isinstance(target, dict) and int(target.get("hp", 0) or 0) > 0
+                ]
+                if live_expected_targets:
+                    defender = live_expected_targets[0]
 
         action["target"] = defender
         action["move"] = move
@@ -3402,7 +3562,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
 
         # Prepare contexts for damage/effect calculation.
         move_context = {
-            "user_side": "player" if actor_id == "player" else "opponent",
+            "user_side": attacker_side,
             "move": move,
             "attacker": attacker,
             "defender": defender,
@@ -3452,6 +3612,13 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             move_failed = True
             fail_reason = forced_status_reason or "status_restriction"
 
+        # Only one protect-family state can be active per side at once.
+        if not move_failed:
+            move_has_protect_effect = any(getattr(effect, "type", None) == "protect" for effect in parsed_effects)
+            if move_has_protect_effect and _side_has_active_protection_state(battle_state, move_context.get("user_side", "player")):
+                move_failed = True
+                fail_reason = "existing_protection"
+
         for effect in parsed_effects:
             effect_type = getattr(effect, "type", None)
             if effect_type not in {"multihit", "conditional_fail", "type_change", "scaling_damage"}:
@@ -3495,7 +3662,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                     "created_turn": current_turn,
                     "expires_turn": current_turn,
                     "move_name": str(move.get("name", "Sacrifice") or "Sacrifice"),
-                    "source_id": attacker.get("id", id(attacker)),
+                    "source_id": _character_action_key(attacker),
                 }
             )
             attacker["active_effects"] = active_effects
@@ -3636,7 +3803,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                             )
                     target_summaries.append(
                         {
-                            "target_id": current_target.get("id", id(current_target)),
+                            "target_id": _character_action_key(current_target),
                             "damage": 0,
                             "hit_count": 0,
                             "hit_damages": [],
@@ -3697,6 +3864,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                     mitigated_damage, blocked, block_reason = _apply_protection_to_damage(
                         attacker=attacker,
                         defender=current_target,
+                        move=move,
                         damage=raw_damage,
                         bypass_types=bypass_types,
                     )
@@ -3790,7 +3958,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                         break
 
                 target_summaries.append({
-                    "target_id": current_target.get("id", id(current_target)),
+                    "target_id": _character_action_key(current_target),
                     "damage": target_damage,
                     "hit_count": target_landed_hits,
                     "hit_damages": target_hit_damages,
@@ -3890,7 +4058,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                     target_obj = action_targets[idx]
                 else:
                     for t in action_targets:
-                        if str(t.get("id", id(t))) == str(summary.get("target_id")):
+                        if _character_action_key(t) == str(summary.get("target_id")):
                             target_obj = t
                             break
                 if target_obj is None:
@@ -3934,7 +4102,10 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                 move_context["self_ko"] = True
 
         post_effect_results: List[Dict[str, Any]] = []
-        if not move_failed and not move_missed and not all_targets_immune:
+        # Non-damaging moves (e.g., Protect, buffs, utility) should still resolve
+        # their effects even if the damage simulation marks targets as immune.
+        should_apply_post_effects = not all_targets_immune or not move_has_attack_component
+        if not move_failed and not move_missed and should_apply_post_effects:
             repeat_pass_count = max(1, team_up_repeat_count)
             for pass_index in range(repeat_pass_count):
                 if pass_index > 0:
@@ -3946,7 +4117,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                             (
                                 summary for summary in target_summaries
                                 if isinstance(summary, dict)
-                                and str(summary.get("target_id")) == str(current_target.get("id", id(current_target)))
+                                and str(summary.get("target_id")) == _character_action_key(current_target)
                             ),
                             None,
                         )
@@ -3993,6 +4164,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                             mitigated_damage, blocked, block_reason = _apply_protection_to_damage(
                                 attacker=attacker,
                                 defender=current_target,
+                                move=move,
                                 damage=raw_damage,
                                 bypass_types=bypass_types,
                             )
@@ -4232,7 +4404,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
         for hp_character in hp_requirement_targets:
             if not isinstance(hp_character, dict):
                 continue
-            hp_char_key = str(hp_character.get("id", id(hp_character)))
+            hp_char_key = _character_action_key(hp_character)
             if hp_char_key in hp_requirement_processed:
                 continue
             hp_requirement_processed.add(hp_char_key)
@@ -4272,7 +4444,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             damage_result={
                 "damage": total_damage,
                 "ko": defender_ko,
-                "ko_by": attacker.get("id", id(attacker)) if defender_ko else None,
+                "ko_by": _character_action_key(attacker) if defender_ko else None,
                 "hit_count": landed_hits,
                 "attempted_hit_count": effective_hit_count,
                 "missed": move_missed,
@@ -4290,8 +4462,8 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             "actor_id": actor_id,
             "character": attacker,
             "move": move,
-            "target_id": action.get("target_id", defender.get("id", id(defender))),
-            "target_ids": [target.get("id", id(target)) for target in action_targets],
+            "target_id": action.get("target_id", _character_action_key(defender)),
+            "target_ids": [_character_action_key(target) for target in action_targets],
             "damage": total_damage,
             "ko": defender_ko,
             "self_ko": attacker_ko,
@@ -4346,6 +4518,11 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
     _decrement_active_buffs(battle_state)
     _decrement_protection_states(battle_state)
 
+    # End-of-turn statuses (burn/poison/toxic) can KO combatants.
+    # Re-resolve outcome here so status KOs terminate the battle immediately.
+    if battle_outcome_pre_revive is None:
+        battle_outcome_pre_revive = battle_state.resolve_battle_outcome()
+
     # Simulation-style revives resolve at the very end of the turn.
     # If battle is already over, skip revives and return terminal outcome.
     revive_results: List[Dict[str, Any]] = []
@@ -4392,17 +4569,9 @@ def accuracy_check(attacker: Dict[str, Any], defender: Dict[str, Any], move: Dic
     accuracy = max(0.0, min(100.0, accuracy))
 
     # Move-level never_miss always guarantees hit.
-    has_move_never_miss = False
-    effects_json = move.get("effects", "[]")
-    try:
-        effects = json.loads(effects_json)
-        if isinstance(effects, list):
-            for effect in effects:
-                if effect.get("type") == "never_miss":
-                    has_move_never_miss = True
-                    return True
-    except Exception:
-        pass
+    has_move_never_miss = _move_has_never_miss_effect(move)
+    if has_move_never_miss:
+        return True
 
     # If either side has an active never_miss effect, this move cannot miss.
     attacker_effects = attacker.get("active_effects", [])
@@ -4738,7 +4907,7 @@ def _prune_ko_target_effect_result(effect_result: Any, ko_target_ids: set[str]) 
             if not isinstance(target, dict):
                 kept_targets.append(target)
                 continue
-            target_id = str(target.get("id", id(target)))
+            target_id = _character_action_key(target)
             if target_id in ko_target_ids:
                 continue
             kept_targets.append(target)
@@ -4755,7 +4924,7 @@ def _prune_ko_target_effect_result(effect_result: Any, ko_target_ids: set[str]) 
 
     direct_target = pruned.get("target")
     if isinstance(direct_target, dict):
-        direct_target_id = str(direct_target.get("id", id(direct_target)))
+        direct_target_id = _character_action_key(direct_target)
         if direct_target_id in ko_target_ids:
             return None
 
@@ -4814,7 +4983,7 @@ def _prune_blocked_target_effect_result(effect_result: Any, blocked_target_ids: 
             if not isinstance(target, dict):
                 kept_targets.append(target)
                 continue
-            target_id = str(target.get("id", id(target)))
+            target_id = _character_action_key(target)
             if target_id in blocked_target_ids:
                 continue
             kept_targets.append(target)
@@ -4831,7 +5000,7 @@ def _prune_blocked_target_effect_result(effect_result: Any, blocked_target_ids: 
 
     direct_target = pruned.get("target")
     if isinstance(direct_target, dict):
-        direct_target_id = str(direct_target.get("id", id(direct_target)))
+        direct_target_id = _character_action_key(direct_target)
         if direct_target_id in blocked_target_ids:
             return None
 
@@ -4892,7 +5061,7 @@ def _prune_immune_target_effect_results(effect_results: List[Dict[str, Any]], im
 
 def _character_action_key(character: Dict[str, Any]) -> str:
     """Build a stable key for action lookup."""
-    return str(character.get("id", id(character)))
+    return character_combat_key(character)
 
 
 def _build_action_template_map(actions: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -5195,6 +5364,7 @@ async def _process_delayed_effects(battle_state) -> List[Dict[str, Any]]:
             mitigated_damage, blocked, block_reason = _apply_protection_to_damage(
                 attacker=user,
                 defender=source_target,
+                move=source_move,
                 damage=raw_damage,
                 bypass_types=bypass_types,
             )

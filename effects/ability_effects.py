@@ -62,6 +62,7 @@ from typing import List, Dict, Any, Optional, TYPE_CHECKING
 from . import status_effects
 from config import STAT_NAME_MAP
 from data_utils.gacha_database import get_type_info, get_tag_name_to_id_map
+from utils.battle_utils import character_combat_key
 
 if TYPE_CHECKING:
 	from utils.battle_utils import BattleState
@@ -349,8 +350,8 @@ class BaseAbility(ABC):
 		# Uses existing: battle_state.player_active, battle_state.opponent_active
 		if ability_trigger == "on_field":
 			is_active = (
-				user in battle_state.player_active or 
-				user in battle_state.opponent_active
+				any(char is user for char in getattr(battle_state, "player_active", []))
+				or any(char is user for char in getattr(battle_state, "opponent_active", []))
 			)
 			return is_active
 		
@@ -374,7 +375,7 @@ class BaseAbility(ABC):
 				# Ensure targets is a list
 				if not isinstance(targets, list):
 					targets = [targets]
-				return user in targets
+				return any(target is user for target in targets)
 			return False
 		
 		# on_defeat trigger: Activates when character is KO'd
@@ -467,14 +468,7 @@ class Immunity(BaseAbility):
 		# Get user_side from kwargs or infer from battle_state
 		user_side = kwargs.get("user_side")
 		if user_side is None:
-			# Infer side from which active list the user is in
-			if user in battle_state.player_active:
-				user_side = "player"
-			elif user in battle_state.opponent_active:
-				user_side = "opponent"
-			else:
-				# User not on field, default to player
-				user_side = "player"
+			user_side = self._infer_user_side(user, battle_state)
 		
 		# Resolve targets
 		targets = battle_state.get_targets(target_strings, user, user_side)
@@ -669,12 +663,7 @@ class MoveChange(BaseAbility):
 			# Infer user_side for target resolution
 			user_side = kwargs.get("user_side")
 			if user_side is None:
-				if user in battle_state.player_active:
-					user_side = "player"
-				elif user in battle_state.opponent_active:
-					user_side = "opponent"
-				else:
-					user_side = "player"
+				user_side = self._infer_user_side(user, battle_state)
 
 			targets = battle_state.get_targets(target_strings, user, user_side)
 			if not targets:
@@ -1288,7 +1277,7 @@ class Revive(BaseAbility):
 					queue = []
 					battle_state.pending_revives = queue
 
-				character_id = user.get("id", id(user))
+				character_id = character_combat_key(user)
 				for pending in queue:
 					if not isinstance(pending, dict):
 						continue
@@ -1816,12 +1805,7 @@ class Status(BaseAbility):
 		# Infer user_side
 		user_side = kwargs.get("user_side")
 		if user_side is None:
-			if user in battle_state.player_active:
-				user_side = "player"
-			elif user in battle_state.opponent_active:
-				user_side = "opponent"
-			else:
-				user_side = "player"
+			user_side = self._infer_user_side(user, battle_state)
 		
 		# Resolve targets
 		resolved_targets: List[Dict[str, Any]] = []
@@ -1872,7 +1856,7 @@ class Status(BaseAbility):
 					character=target,
 					status_type=status_name,
 					duration=turns,
-					source_id=user.get("id", id(user)),
+					source_id=character_combat_key(user),
 					source_name=user.get("name", "Unknown"),
 					inflicted_turn=turn_marker,
 				)
@@ -1956,12 +1940,7 @@ class Truant(BaseAbility):
 		# Infer user_side
 		user_side = kwargs.get("user_side")
 		if user_side is None:
-			if user in battle_state.player_active:
-				user_side = "player"
-			elif user in battle_state.opponent_active:
-				user_side = "opponent"
-			else:
-				user_side = "player"
+			user_side = self._infer_user_side(user, battle_state)
 		
 		# Resolve targets
 		targets = battle_state.get_targets(target_strings, user, user_side)
@@ -2218,12 +2197,7 @@ class TypeChange(BaseAbility):
 			# Get user_side from kwargs or infer from battle_state
 			user_side = kwargs.get("user_side")
 			if user_side is None:
-				if user in battle_state.player_active:
-					user_side = "player"
-				elif user in battle_state.opponent_active:
-					user_side = "opponent"
-				else:
-					user_side = "player"
+				user_side = self._infer_user_side(user, battle_state)
 			
 			# Resolve targets
 			targets = battle_state.get_targets(target_strings, user, user_side)

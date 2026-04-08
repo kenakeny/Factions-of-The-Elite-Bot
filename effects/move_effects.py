@@ -19,6 +19,32 @@ if TYPE_CHECKING:
 else:
     BattleState = Any
 
+
+CHARACTER_OWNER_KEYS: tuple[str, ...] = ("user_id", "owner_user_id", "owner_id", "player_id", "_owner_token")
+
+
+def _character_combat_key(character: Dict[str, Any], *, side_hint: str | None = None) -> str:
+    if not isinstance(character, dict):
+        side_token = str(side_hint or "").strip().lower()
+        owner_token = f"cpu:{side_token}" if side_token in {"player", "opponent"} else "cpu"
+        return f"{owner_token}:runtime:unknown"
+
+    owner_token = None
+    for key in CHARACTER_OWNER_KEYS:
+        raw_owner = character.get(key)
+        if raw_owner not in (None, ""):
+            owner_token = str(raw_owner)
+            break
+
+    if owner_token is None:
+        side_token = str(side_hint or "").strip().lower()
+        owner_token = f"cpu:{side_token}" if side_token in {"player", "opponent"} else "cpu"
+
+    char_id = character.get("id")
+    if char_id is not None:
+        return f"{owner_token}:id:{char_id}"
+    return f"{owner_token}:runtime:{id(character)}"
+
 class BaseEffect(ABC):
     """
     Abstract base class for all move effects.
@@ -1172,7 +1198,9 @@ class ConditionalFail(BaseEffect):
             if move:
                 move_id = move.get("id")
                 for hist in battle_state.move_history:
-                    if hist.get("actor", {}).get("id", id(user)) == user.get("id", id(user)) and hist.get("move", {}).get("id") == move_id:
+                    hist_actor = hist.get("actor") if isinstance(hist, dict) else None
+                    same_actor = isinstance(hist_actor, dict) and _character_combat_key(hist_actor) == _character_combat_key(user)
+                    if same_actor and hist.get("move", {}).get("id") == move_id:
                         triggered = True
                         fail_reason = "Move already used by user in battle"
                         break
@@ -1236,7 +1264,7 @@ class ConditionalKO(BaseEffect):
                 ko_target = ko_by
                 if not isinstance(ko_target, dict):
                     for character in battle_state.get_all_characters():
-                        if character.get("id", id(character)) == ko_by:
+                        if _character_combat_key(character) == str(ko_by) or character.get("id", id(character)) == ko_by:
                             ko_target = character
                             break
                 for eff in (self.effects if isinstance(self.effects, list) else [self.effects]):
@@ -1279,7 +1307,7 @@ class ConditionalPower(BaseEffect):
             # Target moved first (priority or faster)
             move_history = battle_state.move_history[-1] if battle_state.move_history else {}
             actor = move_history.get("actor")
-            if actor and actor.get("id", id(actor)) == target.get("id", id(target)):
+            if isinstance(actor, dict) and isinstance(target, dict) and _character_combat_key(actor) == _character_combat_key(target):
                 triggered = True
         elif self.condition == "target_has_item":
             if target and target.get("item"):
@@ -1380,6 +1408,7 @@ class CureStatus(BaseEffect):
 
             if clear_result.get("cured"):
                 target_name = self.get_name(target)
+                same_user_target = _is_same_character_same_owner(user, target, battle_state)
                 results.append({
                     "target": target,
                     "cured": True,
@@ -1389,6 +1418,7 @@ class CureStatus(BaseEffect):
                         user_name=user_name,
                         target_name=target_name,
                         status_value=status_before,
+                        same_user_target=same_user_target,
                     ),
                 })
             else:
@@ -1555,7 +1585,7 @@ class Hazard(BaseEffect):
             side = "opponent" if context["user_side"] == "player" else "player"
         battlefield = battle_state.battlefield
         # Create hazard instance
-        hazard = hazard_effects.HazardFactory.create(self.name, self.count, user.get("id", None))
+        hazard = hazard_effects.HazardFactory.create(self.name, self.count, _character_combat_key(user))
         result = hazard.apply(battlefield, side)
         hazard_display = self.name.replace("_", " ").title()
         count_str = f"{self.count} layer" + ("s" if self.count != 1 else "")
@@ -1817,7 +1847,7 @@ class OmniBoost(BaseEffect):
 
         results = []
         for target in targets:
-            if isinstance(target, dict) and str(target.get("id", id(target))) in blocked_target_ids:
+            if isinstance(target, dict) and _character_combat_key(target) in blocked_target_ids:
                 continue
             if random.random() < self.chance:
                 applied, reason = _apply_tracked_stat_buff(
@@ -1892,7 +1922,7 @@ class Pivot(BaseEffect):
         if isinstance(context, dict):
             preferred_switch_target_id = context.get("switch_target_id")
             if preferred_switch_target_id is None and isinstance(context.get("switch_target"), dict):
-                preferred_switch_target_id = context["switch_target"].get("id")
+                preferred_switch_target_id = _character_combat_key(context["switch_target"])
 
         if user_side == "player":
             active_roster = battle_state.player_active
@@ -1920,7 +1950,7 @@ class Pivot(BaseEffect):
         preferred_key = str(preferred_switch_target_id) if preferred_switch_target_id is not None else ""
         if preferred_key:
             preferred_target = next(
-                (candidate for candidate in selectable if str(candidate.get("id", id(candidate))) == preferred_key),
+                (candidate for candidate in selectable if _character_combat_key(candidate) == preferred_key),
                 None,
             )
 
@@ -2430,7 +2460,7 @@ class StatBoost(BaseEffect):
 
         results = []
         for target in targets:
-            if isinstance(target, dict) and str(target.get("id", id(target))) in blocked_target_ids:
+            if isinstance(target, dict) and _character_combat_key(target) in blocked_target_ids:
                 continue
             applied, reason = _apply_tracked_stat_buff(
                 target=target,
@@ -2595,11 +2625,11 @@ class Status(BaseEffect):
         for target in targets:
             if not isinstance(target, dict):
                 continue
-            target_id = str(target.get("id", id(target)))
+            target_id = _character_combat_key(target)
             if target_id in blocked_target_ids:
                 continue
 
-            source_id = user.get("id", id(user))
+            source_id = _character_combat_key(user)
             apply_result = status_effects.apply_status_to_character(
                 character=target,
                 status_type=str(status_to_apply),
