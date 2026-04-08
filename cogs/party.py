@@ -834,7 +834,9 @@ class PartyNameModal(discord.ui.Modal, title="Set Party Name"):
         self.slot = slot
         self.original_message = original_message
         self.source_interaction = source_interaction
-        self.party_name.default = current_name
+        sanitized_name = str(current_name or "").strip()
+        max_length = self.party_name.max_length or 25
+        self.party_name.default = sanitized_name[:max_length]
     
     async def on_submit(self, interaction: discord.Interaction):
         new_name = self.party_name.value.strip()
