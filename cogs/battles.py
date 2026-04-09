@@ -1888,6 +1888,13 @@ class ActionCharacterSelectionView(discord.ui.View):
         embed = self._build_action_embed()
         await interaction.response.edit_message(embed=embed, view=self)
 
+    async def on_timeout(self) -> None:
+        """Calculate timeout winner when action panel expires instead of waiting for 30-min main view timeout."""
+        if not hasattr(self.battle_view, "battle_concluded") or self.battle_view.battle_concluded:
+            return
+
+        await self.battle_view.on_timeout()
+
 
 class ActionCharacterSelect(discord.ui.Select):
     """Dropdown to pick which active character will act."""
@@ -2219,6 +2226,13 @@ class SwitchSelectionView(discord.ui.View):
                     await interaction.message.delete()
             except (discord.NotFound, discord.HTTPException):
                 pass
+
+    async def on_timeout(self) -> None:
+        """Calculate timeout winner when switch selection panel expires."""
+        if not hasattr(self.battle_view, "battle_concluded") or self.battle_view.battle_concluded:
+            return
+
+        await self.battle_view.on_timeout()
 
 
 class ForcedSwitchSelectionView(discord.ui.View):
@@ -2869,6 +2883,13 @@ class AttackSelectionView(discord.ui.View):
                 await interaction.followup.send("⚠️ Selection expired. Please click Attack again.", ephemeral=True)
             except Exception:
                 pass
+
+    async def on_timeout(self) -> None:
+        """Calculate timeout winner when attack selection panel expires."""
+        if not hasattr(self.battle_view, "battle_concluded") or self.battle_view.battle_concluded:
+            return
+
+        await self.battle_view.on_timeout()
 
     def _is_selected_move_corrupted(self) -> bool:
         if not isinstance(self.selected_move, dict):
@@ -4499,6 +4520,7 @@ class OneVOneBattleView(discord.ui.View):
         }
         self._forced_switch_pending_user_ids: set[int] = set()
         self.action_submission_lock = asyncio.Lock()
+        self.battle_concluded = False
         self._initial_field_effects_applied = False
         self._initial_field_effects_lock = asyncio.Lock()
         self._add_buttons()
@@ -4793,6 +4815,7 @@ class OneVOneBattleView(discord.ui.View):
             end_view.rematch_ready = dict(initial_rematch_ready)
             await self.battle_message.edit(embed=end_embed, view=end_view)
 
+        self.battle_concluded = True
         self.stop()
         return True
 
@@ -4945,11 +4968,15 @@ class OneVOneBattleView(discord.ui.View):
             end_view.rematch_ready = dict(initial_rematch_ready)
             await self.battle_message.edit(embed=end_embed, view=end_view)
 
+        self.battle_concluded = True
         self.stop()
 
     async def on_timeout(self) -> None:
         """Resolve PvP battles on timeout across all formats (1v1/singles/doubles/gauntlet)."""
         async with self.action_submission_lock:
+            if self.battle_concluded:
+                return
+
             decision, winner_side, loser_side, reason = self._resolve_timeout_outcome()
 
             self._append_battle_log(f"⏳ **Battle timed out on Turn {self.turn}.**")
