@@ -3592,6 +3592,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
         has_pivot_effect = any(getattr(effect, "type", None) == "pivot" for effect in parsed_effects)
         has_self_ko_conditional = _move_has_self_ko_conditional(parsed_effects)
         has_retaliation_conditional = _move_has_retaliation_conditional(parsed_effects)
+        ignores_type_immunity_for_conditional_ko = has_self_ko_conditional or has_retaliation_conditional
         try:
             move_has_attack_component = float(move.get("power", 0) or 0) > 0
         except (TypeError, ValueError):
@@ -3847,6 +3848,10 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
                         )
                     except (TypeError, ValueError):
                         target_effectiveness_multiplier = 1.0
+                    if ignores_type_immunity_for_conditional_ko:
+                        target_effectiveness_reason = "normal"
+                        target_effectiveness_multiplier = 1.0
+                        target_effectiveness_tag = None
                     raw_damage = int(damage_result.get("damage", 0))
 
                     conditional_mult = 1.0
@@ -3975,26 +3980,29 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             if not move_accuracy_passed and not blocked_by_guard:
                 move_missed = True
 
-        all_targets_immune = True if target_summaries else False
-        for summary in target_summaries:
-            if not isinstance(summary, dict):
-                continue
-            reason = str(summary.get("type_effectiveness_reason", "")).strip().lower()
-            is_immune_reason = reason in {
-                "immune",
-                "auto_immune",
-                "tag_immune",
-                "ability_attribute_immunity",
-                "ability_type_immunity",
-            }
-            try:
-                multiplier_value = float(summary.get("type_effectiveness_multiplier", 1.0) or 1.0)
-            except (TypeError, ValueError):
-                multiplier_value = 1.0
-            is_immune_multiplier = abs(multiplier_value) < 1e-9
-            if not (is_immune_reason or is_immune_multiplier):
-                all_targets_immune = False
-                break
+        if ignores_type_immunity_for_conditional_ko:
+            all_targets_immune = False
+        else:
+            all_targets_immune = True if target_summaries else False
+            for summary in target_summaries:
+                if not isinstance(summary, dict):
+                    continue
+                reason = str(summary.get("type_effectiveness_reason", "")).strip().lower()
+                is_immune_reason = reason in {
+                    "immune",
+                    "auto_immune",
+                    "tag_immune",
+                    "ability_attribute_immunity",
+                    "ability_type_immunity",
+                }
+                try:
+                    multiplier_value = float(summary.get("type_effectiveness_multiplier", 1.0) or 1.0)
+                except (TypeError, ValueError):
+                    multiplier_value = 1.0
+                is_immune_multiplier = abs(multiplier_value) < 1e-9
+                if not (is_immune_reason or is_immune_multiplier):
+                    all_targets_immune = False
+                    break
 
         move_context["target_summaries"] = target_summaries
         move_context["target_ko"] = any(summary.get("ko") for summary in target_summaries)
@@ -4004,29 +4012,30 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
             if isinstance(summary, dict) and summary.get("blocked") and summary.get("target_id") is not None
         }
         immune_target_ids: set[str] = set()
-        for summary in target_summaries:
-            if not isinstance(summary, dict):
-                continue
-            target_id_value = summary.get("target_id")
-            if target_id_value is None:
-                continue
+        if not ignores_type_immunity_for_conditional_ko:
+            for summary in target_summaries:
+                if not isinstance(summary, dict):
+                    continue
+                target_id_value = summary.get("target_id")
+                if target_id_value is None:
+                    continue
 
-            reason = str(summary.get("type_effectiveness_reason", "")).strip().lower()
-            is_immune_reason = reason in {
-                "immune",
-                "auto_immune",
-                "tag_immune",
-                "ability_attribute_immunity",
-                "ability_type_immunity",
-            }
-            try:
-                multiplier_value = float(summary.get("type_effectiveness_multiplier", 1.0) or 1.0)
-            except (TypeError, ValueError):
-                multiplier_value = 1.0
-            is_immune_multiplier = abs(multiplier_value) < 1e-9
+                reason = str(summary.get("type_effectiveness_reason", "")).strip().lower()
+                is_immune_reason = reason in {
+                    "immune",
+                    "auto_immune",
+                    "tag_immune",
+                    "ability_attribute_immunity",
+                    "ability_type_immunity",
+                }
+                try:
+                    multiplier_value = float(summary.get("type_effectiveness_multiplier", 1.0) or 1.0)
+                except (TypeError, ValueError):
+                    multiplier_value = 1.0
+                is_immune_multiplier = abs(multiplier_value) < 1e-9
 
-            if is_immune_reason or is_immune_multiplier:
-                immune_target_ids.add(str(target_id_value))
+                if is_immune_reason or is_immune_multiplier:
+                    immune_target_ids.add(str(target_id_value))
         ko_target_ids = {
             str(summary.get("target_id"))
             for summary in target_summaries
@@ -4301,7 +4310,7 @@ async def execute_battle_turn(actions: List[Dict[str, Any]], battle_state) -> Di
         # Conditional KO effects evaluate after base + post effects establish KO state.
         move_context["target_ko"] = defender_ko
         move_context["self_ko"] = attacker_ko
-        if not move_failed and not move_missed and not all_targets_immune:
+        if not move_failed and not move_missed and (not all_targets_immune or ignores_type_immunity_for_conditional_ko):
             conditional_ko_types, conditional_ko_results = await _apply_selected_move_effects(
                 effects=parsed_effects,
                 allowed_types={"conditional_ko"},
