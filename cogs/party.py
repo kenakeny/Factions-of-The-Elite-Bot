@@ -3849,7 +3849,7 @@ class TrainingBattleView(discord.ui.View):
         export_text = self.build_export_log_text()
         await send_battle_logs_to_user(interaction, export_text)
 
-    async def _build_fresh_battle_view_from_seed(self) -> "TrainingBattleView":
+    async def _build_fresh_battle_view_from_seed(self) -> "TrainingBattleView | None":
         """Rebuild a training battle view from current source data (party + gacha DB)."""
         seed = self._training_seed
         user_id = seed["user_id"]
@@ -3872,7 +3872,10 @@ class TrainingBattleView(discord.ui.View):
             party_member=member,
         )
         if preflight_error is not None:
-            raise ValueError(preflight_error)
+            self._train_again_preflight_error = preflight_error
+            return None
+
+        self._train_again_preflight_error = None
 
         return await build_training_battle_view(
             user_id=user_id,
