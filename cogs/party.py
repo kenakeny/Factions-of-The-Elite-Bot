@@ -192,6 +192,44 @@ async def build_training_battle_view(
     return battle_view
 
 
+def _resolve_training_preflight_error(
+    *,
+    selected_stat: str,
+    selected_difficulty: str,
+    source_character: dict,
+    party_member: dict,
+) -> str | None:
+    """Return a user-facing error when training cannot start for current inputs."""
+    gain_preview = calculate_training_gain(
+        selected_stat=selected_stat,
+        selected_difficulty=selected_difficulty,
+        source_character=source_character,
+        party_member=party_member,
+    )
+
+    required_scaling = int(gain_preview.get("scaling_cost", 0) or 0)
+    current_scaling = int(gain_preview.get("current_party_scaling_points", 0) or 0)
+    if current_scaling < required_scaling:
+        return (
+            "❌ Not enough Scaling Points for this training difficulty. "
+            f"Need {required_scaling}, but you only have {current_scaling}."
+        )
+
+    applied_gain = int(gain_preview.get("gain", 0) or 0)
+    if applied_gain > 0:
+        return None
+
+    stat_display = str(gain_preview.get("stat_display") or selected_stat).strip()
+    raw_gain = int(gain_preview.get("raw_gain", 0) or 0)
+    if raw_gain <= 0:
+        return (
+            f"❌ {stat_display} training would have 0 gain at this difficulty. "
+            "Choose another stat or difficulty."
+        )
+
+    return f"❌ {stat_display} is already at max training allocation (+99). Choose another stat."
+
+
 class BasePartyView(discord.ui.View):
     """Base class for party views with common functionality"""
     
@@ -3446,23 +3484,14 @@ class StatTrainingView(discord.ui.View):
             await interaction.response.send_message("❌ Select both stat and difficulty first.", ephemeral=True)
             return
 
-        # Prevent battle start if the party member cannot pay the scaling cost.
-        gain_preview = calculate_training_gain(
+        preflight_error = _resolve_training_preflight_error(
             selected_stat=self.selected_stat,
             selected_difficulty=self.selected_difficulty,
             source_character=self.character,
             party_member=self.member,
         )
-        required_scaling = int(gain_preview.get("scaling_cost", 0) or 0)
-        current_scaling = int(gain_preview.get("current_party_scaling_points", 0) or 0)
-        if current_scaling < required_scaling:
-            await interaction.response.send_message(
-                (
-                    "❌ Not enough Scaling Points for this training difficulty. "
-                    f"Need {required_scaling}, but you only have {current_scaling}."
-                ),
-                ephemeral=True,
-            )
+        if preflight_error is not None:
+            await interaction.response.send_message(preflight_error, ephemeral=True)
             return
 
         lock_name = "training_battle"
@@ -3835,6 +3864,15 @@ class TrainingBattleView(discord.ui.View):
             seed_member=seed["member"],
             party_slot=party_slot,
         )
+
+        preflight_error = _resolve_training_preflight_error(
+            selected_stat=selected_stat,
+            selected_difficulty=selected_difficulty,
+            source_character=character,
+            party_member=member,
+        )
+        if preflight_error is not None:
+            raise ValueError(preflight_error)
 
         return await build_training_battle_view(
             user_id=user_id,

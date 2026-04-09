@@ -58,6 +58,11 @@ from utils.battle_utils import (
 )
 from utils.gacha_utils import construct_stat_table, format_star_display, generate_party_card_image
 
+PVP_BATTLE_VIEW_TIMEOUT_SECONDS = 1800
+PVP_ACTION_PANEL_TIMEOUT_SECONDS = 180
+CHALLENGE_REQUEST_TIMEOUT_SECONDS = 120
+PVP_BATTLE_COMPLETE_VIEW_TIMEOUT_SECONDS = CHALLENGE_REQUEST_TIMEOUT_SECONDS
+
 
 @dataclass(slots=True)
 class TrainingPartyBattleCallbacks:
@@ -1188,6 +1193,20 @@ class TrainingBattleEndView(discord.ui.View):
             seed = self.training_battle_view._training_seed
             try:
                 new_battle_view = await self._build_fresh_battle_view_cb()
+            except ValueError as exc:
+                self.rematch_ready[player_name.lower()] = False
+                end_embed = self.training_battle_view._build_battle_end_embed(
+                    self.winner_name,
+                    self.loser_name,
+                    self.rematch_ready,
+                    training_result=self.training_battle_view.last_training_result,
+                    player_won=self.training_battle_view.last_player_won,
+                    character_name=self.training_battle_view.character.get("name", "Character"),
+                )
+                if interaction.message is not None:
+                    await interaction.message.edit(embed=end_embed, view=self)
+                await interaction.followup.send(str(exc) or "❌ Training requirements are no longer met.", ephemeral=True)
+                return
             except Exception:
                 new_battle_view = self._build_seed_fallback_battle_view_cb()
 
@@ -1249,12 +1268,16 @@ class OneVOneBattleEndView(discord.ui.View):
         winner_name: str,
         loser_name: str,
         build_seed_fallback_battle_view_cb: Callable[[], Any],
+        is_tie: bool = False,
+        tie_reason: str | None = None,
     ):
-        super().__init__(timeout=300)
+        super().__init__(timeout=PVP_BATTLE_COMPLETE_VIEW_TIMEOUT_SECONDS)
         self.battle_view = battle_view
         self.winner_name = winner_name
         self.loser_name = loser_name
         self._build_seed_fallback_battle_view_cb = build_seed_fallback_battle_view_cb
+        self.is_tie = bool(is_tie)
+        self.tie_reason = str(tie_reason).strip() if tie_reason else None
 
         self.rematch_ready: dict[int, bool] = {
             int(self.battle_view.challenger_user_id): False,
@@ -1299,6 +1322,8 @@ class OneVOneBattleEndView(discord.ui.View):
             self.winner_name,
             self.loser_name,
             rematch_ready=self.rematch_ready,
+            is_tie=self.is_tie,
+            tie_reason=self.tie_reason,
         )
         if interaction.message is not None:
             await interaction.message.edit(embed=end_embed, view=self)
@@ -1380,7 +1405,7 @@ class ActionCharacterSelectionView(discord.ui.View):
         action_cpu_moves: list[dict] | None = None,
         action_battle_state: Any | None = None,
     ):
-        super().__init__(timeout=120)
+        super().__init__(timeout=PVP_ACTION_PANEL_TIMEOUT_SECONDS)
         self.user_id = user_id
         self.battle_view = battle_view
         self.active_characters = [char for char in active_characters if isinstance(char, dict)]
@@ -2049,7 +2074,7 @@ class SwitchSelectionView(discord.ui.View):
         battle_view: Any,
         action_selection_view: ActionCharacterSelectionView,
     ):
-        super().__init__(timeout=120)
+        super().__init__(timeout=PVP_ACTION_PANEL_TIMEOUT_SECONDS)
         self.user_id = user_id
         self.acting_character = acting_character
         self.switch_targets = [target for target in switch_targets if isinstance(target, dict)]
@@ -2413,7 +2438,7 @@ class AttackSelectionView(discord.ui.View):
     """View for selecting moves and targets during attack."""
 
     def __init__(self, user_id: int, character: dict, opponent: dict, equipped_moves: list, all_basic_moves: list, battle_view: Any, battle_state: Any, action_selection_view: ActionCharacterSelectionView | None = None):
-        super().__init__(timeout=120)
+        super().__init__(timeout=PVP_ACTION_PANEL_TIMEOUT_SECONDS)
         self.user_id = user_id
         self.character = character
         self.opponent = opponent
@@ -4395,7 +4420,7 @@ class OneVOneBattleView(discord.ui.View):
         battle_label: str = "1v1",
         request_source: str = "standard",
     ):
-        super().__init__(timeout=300)
+        super().__init__(timeout=PVP_BATTLE_VIEW_TIMEOUT_SECONDS)
         self.challenger_user_id = challenger_user_id
         self.challengee_user_id = challengee_user_id
         self.challenger_name = challenger_name
@@ -4763,6 +4788,7 @@ class OneVOneBattleView(discord.ui.View):
                 winner_name=winner_name,
                 loser_name=loser_name,
                 build_seed_fallback_battle_view_cb=self._build_seed_fallback_battle_view,
+                is_tie=False,
             )
             end_view.rematch_ready = dict(initial_rematch_ready)
             await self.battle_message.edit(embed=end_embed, view=end_view)
@@ -4775,17 +4801,31 @@ class OneVOneBattleView(discord.ui.View):
         winner_name: str,
         loser_name: str,
         rematch_ready: dict[int, bool] | None = None,
+        *,
+        is_tie: bool = False,
+        tie_reason: str | None = None,
     ) -> discord.Embed:
-        embed = build_training_battle_end_embed(
-            winner_name=winner_name,
-            loser_name=loser_name,
-            selected_stat="hp",
-            battle_mode="pvp",
-            rematch_ready=None,
-            training_result=None,
-            player_won=False,
-            character_name=None,
-        )
+        if is_tie:
+            embed = discord.Embed(
+                title="Battle Complete",
+                color=discord.Color.magenta(),
+            )
+            sections: list[str] = ["**Result:**\n**Tie**"]
+            if tie_reason:
+                sections.append(f"*{tie_reason}*")
+            embed.description = "\n\n".join(sections)
+            embed.set_footer(text="Choose what to do next.")
+        else:
+            embed = build_training_battle_end_embed(
+                winner_name=winner_name,
+                loser_name=loser_name,
+                selected_stat="hp",
+                battle_mode="pvp",
+                rematch_ready=None,
+                training_result=None,
+                player_won=False,
+                character_name=None,
+            )
 
         if rematch_ready is not None:
             rematch_text = "**Rematch?**\n"
@@ -4796,6 +4836,139 @@ class OneVOneBattleView(discord.ui.View):
             embed.description = f"{existing_desc}\n\n{rematch_text}" if existing_desc else rematch_text
 
         return embed
+
+    def _get_side_roster(self, side: str) -> list[dict[str, Any]]:
+        normalized_side = str(side).strip().lower()
+        if isinstance(getattr(self, "battle_state", None), BattleState):
+            if normalized_side == "opponent":
+                return [
+                    character
+                    for character in [*self.battle_state.opponent_active, *self.battle_state.opponent_bench]
+                    if isinstance(character, dict)
+                ]
+            return [
+                character
+                for character in [*self.battle_state.player_active, *self.battle_state.player_bench]
+                if isinstance(character, dict)
+            ]
+
+        if normalized_side == "opponent":
+            return [self.challengee_character] if isinstance(self.challengee_character, dict) else []
+        return [self.challenger_character] if isinstance(self.challenger_character, dict) else []
+
+    @staticmethod
+    def _count_living_characters(roster: list[dict[str, Any]]) -> int:
+        living_count = 0
+        for character in roster:
+            if not isinstance(character, dict):
+                continue
+            hp = int(character.get("hp", 0) or 0)
+            if hp > 0 and not bool(character.get("ko", False)):
+                living_count += 1
+        return living_count
+
+    def _resolve_timeout_outcome(self) -> tuple[str, str | None, str | None, str]:
+        challenger_ready = self._is_player_ready_for_turn(self.challenger_user_id)
+        challengee_ready = self._is_player_ready_for_turn(self.challengee_user_id)
+
+        if challenger_ready != challengee_ready:
+            if challenger_ready:
+                return (
+                    "win",
+                    "player",
+                    "opponent",
+                    f"{self.challenger_name} submitted actions while {self.challengee_name} did not.",
+                )
+            return (
+                "win",
+                "opponent",
+                "player",
+                f"{self.challengee_name} submitted actions while {self.challenger_name} did not.",
+            )
+
+        player_alive_count = self._count_living_characters(self._get_side_roster("player"))
+        opponent_alive_count = self._count_living_characters(self._get_side_roster("opponent"))
+
+        if player_alive_count > opponent_alive_count:
+            return (
+                "win",
+                "player",
+                "opponent",
+                f"{self.challenger_name} had more remaining characters ({player_alive_count} vs {opponent_alive_count}).",
+            )
+        if opponent_alive_count > player_alive_count:
+            return (
+                "win",
+                "opponent",
+                "player",
+                f"{self.challengee_name} had more remaining characters ({opponent_alive_count} vs {player_alive_count}).",
+            )
+
+        return (
+            "tie",
+            None,
+            None,
+            f"Both players had equal remaining characters ({player_alive_count} vs {opponent_alive_count}).",
+        )
+
+    async def _apply_timeout_tie_outcome(self, reason: str) -> None:
+        if self.battle_message is not None:
+            for item in self.children:
+                if hasattr(item, "disabled"):
+                    cast(Any, item).disabled = True
+
+            render_user = self.battle_user or self.challenger_user or self.challengee_user
+            log_embed, battle_embed, actions_embed = self.create_battle_embeds(render_user)
+            self._set_act_button_disabled(True)
+            await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
+            await asyncio.sleep(2)
+
+            initial_rematch_ready = {
+                self.challenger_user_id: False,
+                self.challengee_user_id: False,
+            }
+            end_embed = self._build_battle_end_embed(
+                self.challenger_name,
+                self.challengee_name,
+                rematch_ready=initial_rematch_ready,
+                is_tie=True,
+                tie_reason=reason,
+            )
+            end_view = OneVOneBattleEndView(
+                battle_view=self,
+                winner_name=self.challenger_name,
+                loser_name=self.challengee_name,
+                build_seed_fallback_battle_view_cb=self._build_seed_fallback_battle_view,
+                is_tie=True,
+                tie_reason=reason,
+            )
+            end_view.rematch_ready = dict(initial_rematch_ready)
+            await self.battle_message.edit(embed=end_embed, view=end_view)
+
+        self.stop()
+
+    async def on_timeout(self) -> None:
+        """Resolve PvP battles on timeout across all formats (1v1/singles/doubles/gauntlet)."""
+        async with self.action_submission_lock:
+            decision, winner_side, loser_side, reason = self._resolve_timeout_outcome()
+
+            self._append_battle_log(f"⏳ **Battle timed out on Turn {self.turn}.**")
+            self._append_battle_log(f"⏱️ {reason}")
+
+            if decision == "tie" or winner_side is None or loser_side is None:
+                self._append_battle_log("**Battle Over!** The battle ended in a tie.")
+                await self._apply_timeout_tie_outcome(reason)
+                return
+
+            turn_results = {
+                "battle_outcome_pre_revive": {
+                    "winner_id": self.challenger_user_id if winner_side == "player" else self.challengee_user_id,
+                    "loser_id": self.challengee_user_id if winner_side == "player" else self.challenger_user_id,
+                    "winner_side": winner_side,
+                    "loser_side": loser_side,
+                }
+            }
+            await self._apply_battle_outcome_if_resolved(turn_results)
 
     def _build_seed_fallback_battle_view(self) -> "OneVOneBattleView":
         seed = self._one_v_one_seed
@@ -6723,7 +6896,7 @@ class ChallengeRequestView(discord.ui.View):
         display_format_label: str | None = None,
         show_force_start_button: bool = True,
     ):
-        super().__init__(timeout=120)
+        super().__init__(timeout=CHALLENGE_REQUEST_TIMEOUT_SECONDS)
         self.battles_cog = battles_cog
         self.challenger = challenger
         self.requested_format = requested_format
