@@ -60,7 +60,6 @@ from utils.gacha_utils import construct_stat_table, format_star_display, generat
 
 PVP_BATTLE_VIEW_TIMEOUT_SECONDS = 1800
 PVP_ACTION_PANEL_TIMEOUT_SECONDS = 180
-PVP_ACTION_PANEL_TIMEOUT_SECONDS_DOUBLES = 240
 CHALLENGE_REQUEST_TIMEOUT_SECONDS = 120
 PVP_BATTLE_COMPLETE_VIEW_TIMEOUT_SECONDS = CHALLENGE_REQUEST_TIMEOUT_SECONDS
 
@@ -1324,7 +1323,6 @@ class OneVOneBattleEndView(discord.ui.View):
                 )
                 new_battle_view.battle_message = self.battle_view.battle_message
             new_battle_view.battle_user = interaction.user
-            new_battle_view._start_or_reset_turn_selection_timeout()
 
             self.stop()
             return
@@ -1416,18 +1414,7 @@ class ActionCharacterSelectionView(discord.ui.View):
         action_cpu_moves: list[dict] | None = None,
         action_battle_state: Any | None = None,
     ):
-        timeout_seconds = PVP_ACTION_PANEL_TIMEOUT_SECONDS
-        resolve_timeout = getattr(battle_view, "_resolve_turn_selection_timeout_seconds", None)
-        if callable(resolve_timeout):
-            try:
-                resolved_timeout = resolve_timeout()
-                if isinstance(resolved_timeout, (int, float)):
-                    timeout_seconds = max(1, int(resolved_timeout))
-                elif isinstance(resolved_timeout, str):
-                    timeout_seconds = max(1, int(float(resolved_timeout.strip())))
-            except Exception:
-                timeout_seconds = PVP_ACTION_PANEL_TIMEOUT_SECONDS
-        super().__init__(timeout=timeout_seconds)
+        super().__init__(timeout=PVP_ACTION_PANEL_TIMEOUT_SECONDS)
         self.user_id = user_id
         self.battle_view = battle_view
         self.active_characters = [char for char in active_characters if isinstance(char, dict)]
@@ -1743,8 +1730,6 @@ class ActionCharacterSelectionView(discord.ui.View):
                     self.battle_view._reset_pending_actions()
                     return
 
-                self.battle_view._cancel_turn_selection_timeout()
-
                 # Delete pending "waiting" messages now that both players are ready
                 for msg in self.battle_view.pending_messages_by_user.values():
                     if msg is not None:
@@ -1794,8 +1779,6 @@ class ActionCharacterSelectionView(discord.ui.View):
                         await self.battle_view.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self.battle_view)
                     else:
                         await self.battle_view.battle_message.edit(embeds=[battle_embed, actions_embed], view=self.battle_view)
-
-                    self.battle_view._start_or_reset_turn_selection_timeout()
 
                 ko_switches_pending = await self.battle_view._check_and_handle_ko_switches(continue_turn)
                 if ko_switches_pending:
@@ -1913,6 +1896,14 @@ class ActionCharacterSelectionView(discord.ui.View):
 
         embed = self._build_action_embed()
         await interaction.response.edit_message(embed=embed, view=self)
+
+    async def on_timeout(self) -> None:
+        """Calculate timeout winner when action panel expires instead of waiting for 30-min main view timeout."""
+        if not hasattr(self.battle_view, "battle_concluded") or self.battle_view.battle_concluded:
+            return
+
+        await self.battle_view.on_timeout()
+
 
 class ActionCharacterSelect(discord.ui.Select):
     """Dropdown to pick which active character will act."""
@@ -2099,18 +2090,7 @@ class SwitchSelectionView(discord.ui.View):
         battle_view: Any,
         action_selection_view: ActionCharacterSelectionView,
     ):
-        timeout_seconds = PVP_ACTION_PANEL_TIMEOUT_SECONDS
-        resolve_timeout = getattr(battle_view, "_resolve_turn_selection_timeout_seconds", None)
-        if callable(resolve_timeout):
-            try:
-                resolved_timeout = resolve_timeout()
-                if isinstance(resolved_timeout, (int, float)):
-                    timeout_seconds = max(1, int(resolved_timeout))
-                elif isinstance(resolved_timeout, str):
-                    timeout_seconds = max(1, int(float(resolved_timeout.strip())))
-            except Exception:
-                timeout_seconds = PVP_ACTION_PANEL_TIMEOUT_SECONDS
-        super().__init__(timeout=timeout_seconds)
+        super().__init__(timeout=PVP_ACTION_PANEL_TIMEOUT_SECONDS)
         self.user_id = user_id
         self.acting_character = acting_character
         self.switch_targets = [target for target in switch_targets if isinstance(target, dict)]
@@ -2255,6 +2235,14 @@ class SwitchSelectionView(discord.ui.View):
                     await interaction.message.delete()
             except (discord.NotFound, discord.HTTPException):
                 pass
+
+    async def on_timeout(self) -> None:
+        """Calculate timeout winner when switch selection panel expires."""
+        if not hasattr(self.battle_view, "battle_concluded") or self.battle_view.battle_concluded:
+            return
+
+        await self.battle_view.on_timeout()
+
 
 class ForcedSwitchSelectionView(discord.ui.View):
     """Mandatory switch view after a character is KO'd."""
@@ -2473,18 +2461,7 @@ class AttackSelectionView(discord.ui.View):
     """View for selecting moves and targets during attack."""
 
     def __init__(self, user_id: int, character: dict, opponent: dict, equipped_moves: list, all_basic_moves: list, battle_view: Any, battle_state: Any, action_selection_view: ActionCharacterSelectionView | None = None):
-        timeout_seconds = PVP_ACTION_PANEL_TIMEOUT_SECONDS
-        resolve_timeout = getattr(battle_view, "_resolve_turn_selection_timeout_seconds", None)
-        if callable(resolve_timeout):
-            try:
-                resolved_timeout = resolve_timeout()
-                if isinstance(resolved_timeout, (int, float)):
-                    timeout_seconds = max(1, int(resolved_timeout))
-                elif isinstance(resolved_timeout, str):
-                    timeout_seconds = max(1, int(float(resolved_timeout.strip())))
-            except Exception:
-                timeout_seconds = PVP_ACTION_PANEL_TIMEOUT_SECONDS
-        super().__init__(timeout=timeout_seconds)
+        super().__init__(timeout=PVP_ACTION_PANEL_TIMEOUT_SECONDS)
         self.user_id = user_id
         self.character = character
         self.opponent = opponent
@@ -2915,6 +2892,13 @@ class AttackSelectionView(discord.ui.View):
                 await interaction.followup.send("⚠️ Selection expired. Please click Attack again.", ephemeral=True)
             except Exception:
                 pass
+
+    async def on_timeout(self) -> None:
+        """Calculate timeout winner when attack selection panel expires."""
+        if not hasattr(self.battle_view, "battle_concluded") or self.battle_view.battle_concluded:
+            return
+
+        await self.battle_view.on_timeout()
 
     def _is_selected_move_corrupted(self) -> bool:
         if not isinstance(self.selected_move, dict):
@@ -4547,57 +4531,9 @@ class OneVOneBattleView(discord.ui.View):
         self.action_submission_lock = asyncio.Lock()
         self.battle_concluded = False
         self._timeout_resolution_active = False
-        self._turn_selection_timeout_task: asyncio.Task | None = None
-        self._turn_selection_timeout_token = 0
         self._initial_field_effects_applied = False
         self._initial_field_effects_lock = asyncio.Lock()
         self._add_buttons()
-
-    def _resolve_turn_selection_timeout_seconds(self) -> int:
-        battle_format = str(getattr(getattr(self, "battle_state", None), "battle_format", "single")).strip().lower()
-        if battle_format == "double":
-            return PVP_ACTION_PANEL_TIMEOUT_SECONDS_DOUBLES
-        return PVP_ACTION_PANEL_TIMEOUT_SECONDS
-
-    def _cancel_turn_selection_timeout(self) -> None:
-        task = self._turn_selection_timeout_task
-        self._turn_selection_timeout_task = None
-        if task is not None and not task.done():
-            task.cancel()
-
-    def _start_or_reset_turn_selection_timeout(self) -> None:
-        if self.battle_concluded:
-            return
-
-        self._cancel_turn_selection_timeout()
-        self._turn_selection_timeout_token += 1
-        timeout_token = self._turn_selection_timeout_token
-        scheduled_turn = int(self.turn or 0)
-        timeout_seconds = self._resolve_turn_selection_timeout_seconds()
-        self._turn_selection_timeout_task = asyncio.create_task(
-            self._run_turn_selection_timeout(
-                scheduled_turn=scheduled_turn,
-                timeout_token=timeout_token,
-                timeout_seconds=timeout_seconds,
-            )
-        )
-
-    async def _run_turn_selection_timeout(self, *, scheduled_turn: int, timeout_token: int, timeout_seconds: int) -> None:
-        try:
-            await asyncio.sleep(timeout_seconds)
-        except asyncio.CancelledError:
-            return
-
-        if self.battle_concluded:
-            return
-        if timeout_token != self._turn_selection_timeout_token:
-            return
-        if int(self.turn or 0) != scheduled_turn:
-            return
-        if self._are_both_players_ready_for_turn():
-            return
-
-        await self._resolve_and_apply_timeout_outcome()
 
     @staticmethod
     def _resolve_participant_name(user_obj: discord.abc.User | None, fallback_name: str) -> str:
@@ -4859,14 +4795,15 @@ class OneVOneBattleView(discord.ui.View):
             # Persist failures should not block end-of-battle UX.
             print(f"Error persisting PvP outcome stats: {exc}")
 
-        battle_message = self._resolve_battle_message_for_updates()
-        if battle_message is not None:
-            self._set_all_battle_buttons_disabled(True)
+        if self.battle_message is not None:
+            for item in self.children:
+                if hasattr(item, "disabled"):
+                    cast(Any, item).disabled = True
 
             render_user = self.battle_user or self.challenger_user or self.challengee_user
             log_embed, battle_embed, actions_embed = self.create_battle_embeds(render_user)
-            self._set_all_battle_buttons_disabled(True)
-            await battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
+            self._set_act_button_disabled(True)
+            await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
             await asyncio.sleep(3 if self._timeout_resolution_active else 5)
 
             initial_rematch_ready = {
@@ -4886,9 +4823,8 @@ class OneVOneBattleView(discord.ui.View):
                 is_tie=False,
             )
             end_view.rematch_ready = dict(initial_rematch_ready)
-            await battle_message.edit(embed=end_embed, view=end_view)
+            await self.battle_message.edit(embed=end_embed, view=end_view)
 
-        self._cancel_turn_selection_timeout()
         self.battle_concluded = True
         self.stop()
         return True
@@ -5019,14 +4955,15 @@ class OneVOneBattleView(discord.ui.View):
         return f"**⏲️ Battle Over!** {timed_out_display} ran out of time!"
 
     async def _apply_timeout_tie_outcome(self, reason: str) -> None:
-        battle_message = self._resolve_battle_message_for_updates()
-        if battle_message is not None:
-            self._set_all_battle_buttons_disabled(True)
+        if self.battle_message is not None:
+            for item in self.children:
+                if hasattr(item, "disabled"):
+                    cast(Any, item).disabled = True
 
             render_user = self.battle_user or self.challenger_user or self.challengee_user
             log_embed, battle_embed, actions_embed = self.create_battle_embeds(render_user)
-            self._set_all_battle_buttons_disabled(True)
-            await battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
+            self._set_act_button_disabled(True)
+            await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
             await asyncio.sleep(3)
 
             initial_rematch_ready = {
@@ -5049,13 +4986,13 @@ class OneVOneBattleView(discord.ui.View):
                 tie_reason=reason,
             )
             end_view.rematch_ready = dict(initial_rematch_ready)
-            await battle_message.edit(embed=end_embed, view=end_view)
+            await self.battle_message.edit(embed=end_embed, view=end_view)
 
-        self._cancel_turn_selection_timeout()
         self.battle_concluded = True
         self.stop()
 
-    async def _resolve_and_apply_timeout_outcome(self) -> None:
+    async def on_timeout(self) -> None:
+        """Resolve PvP battles on timeout across all formats (1v1/singles/doubles/gauntlet)."""
         async with self.action_submission_lock:
             if self.battle_concluded:
                 return
@@ -5072,6 +5009,7 @@ class OneVOneBattleView(discord.ui.View):
                         challengee_ready=challengee_ready,
                     )
                 )
+                self._append_battle_log(f"⏱️ {reason}")
 
                 if decision == "tie" or winner_side is None or loser_side is None:
                     await self._apply_timeout_tie_outcome(reason)
@@ -5088,10 +5026,6 @@ class OneVOneBattleView(discord.ui.View):
                 await self._apply_battle_outcome_if_resolved(turn_results)
             finally:
                 self._timeout_resolution_active = False
-
-    async def on_timeout(self) -> None:
-        """Resolve PvP battles on timeout across all formats (1v1/singles/doubles/gauntlet)."""
-        await self._resolve_and_apply_timeout_outcome()
 
     def _build_seed_fallback_battle_view(self) -> "OneVOneBattleView":
         seed = self._one_v_one_seed
@@ -5558,25 +5492,6 @@ class OneVOneBattleView(discord.ui.View):
                 item.disabled = bool(disabled)
                 break
 
-    def _set_all_battle_buttons_disabled(self, disabled: bool = True) -> None:
-        for item in self.children:
-            if isinstance(item, discord.ui.Button):
-                item.disabled = bool(disabled)
-
-    def _resolve_battle_message_for_updates(self) -> discord.Message | None:
-        if isinstance(self.battle_message, discord.Message):
-            return self.battle_message
-
-        for interaction in self.participant_interactions_by_user.values():
-            if not isinstance(interaction, discord.Interaction):
-                continue
-            message = getattr(interaction, "message", None)
-            if isinstance(message, discord.Message):
-                self.battle_message = message
-                return message
-
-        return None
-
     async def _guard_participant(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in {self.challenger_user_id, self.challengee_user_id}:
             await interaction.response.send_message("❌ This is not your battle!", ephemeral=True)
@@ -5754,7 +5669,6 @@ class OneVOneBattleView(discord.ui.View):
         self.cpu_selected_move = None
         self.cpu_selected_target = None
         self.selected_action_character_ids.clear()
-        self.selected_action_character_order.clear()
 
         await self._ensure_cpu_action_selected()
 
@@ -5763,8 +5677,6 @@ class OneVOneBattleView(discord.ui.View):
             await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
         else:
             await self.battle_message.edit(embeds=[battle_embed, actions_embed], view=self)
-
-        self._start_or_reset_turn_selection_timeout()
 
     async def _act_callback(self, interaction: discord.Interaction) -> None:
         if not await self._guard_participant(interaction):
@@ -7020,7 +6932,6 @@ class BattleOrderSelectionView(discord.ui.View):
             await self.progress_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=battle_view)
             battle_view.battle_message = self.progress_message
         battle_view.battle_user = interaction.user
-        battle_view._start_or_reset_turn_selection_timeout()
         self.stop()
 
 
