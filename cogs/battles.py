@@ -4521,7 +4521,6 @@ class OneVOneBattleView(discord.ui.View):
         self._forced_switch_pending_user_ids: set[int] = set()
         self.action_submission_lock = asyncio.Lock()
         self.battle_concluded = False
-        self._timeout_resolution_active = False
         self._initial_field_effects_applied = False
         self._initial_field_effects_lock = asyncio.Lock()
         self._add_buttons()
@@ -4795,7 +4794,7 @@ class OneVOneBattleView(discord.ui.View):
             log_embed, battle_embed, actions_embed = self.create_battle_embeds(render_user)
             self._set_act_button_disabled(True)
             await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
-            await asyncio.sleep(3 if self._timeout_resolution_active else 5)
+            await asyncio.sleep(5)
 
             initial_rematch_ready = {
                 self.challenger_user_id: False,
@@ -4834,9 +4833,9 @@ class OneVOneBattleView(discord.ui.View):
                 title="Battle Complete",
                 color=discord.Color.magenta(),
             )
-            sections: list[str] = ["**Results:**\n**Winner** - Tie\n**Loser** - Tie"]
+            sections: list[str] = ["**Result:**\n**Tie**"]
             if tie_reason:
-                sections.append(f"**Reason** - {tie_reason}")
+                sections.append(f"*{tie_reason}*")
             embed.description = "\n\n".join(sections)
             embed.set_footer(text="Choose what to do next.")
         else:
@@ -4935,16 +4934,6 @@ class OneVOneBattleView(discord.ui.View):
             f"Both players had equal remaining characters ({player_alive_count} vs {opponent_alive_count}).",
         )
 
-    def _build_timeout_over_log_line(self, *, challenger_ready: bool, challengee_ready: bool) -> str:
-        if challenger_ready and not challengee_ready:
-            timed_out_display = self.challengee_name
-        elif challengee_ready and not challenger_ready:
-            timed_out_display = self.challenger_name
-        else:
-            timed_out_display = "Everyone"
-
-        return f"**⏲️ Battle Over!** {timed_out_display} ran out of time!"
-
     async def _apply_timeout_tie_outcome(self, reason: str) -> None:
         if self.battle_message is not None:
             for item in self.children:
@@ -4955,7 +4944,7 @@ class OneVOneBattleView(discord.ui.View):
             log_embed, battle_embed, actions_embed = self.create_battle_embeds(render_user)
             self._set_act_button_disabled(True)
             await self.battle_message.edit(embeds=[battle_embed, log_embed, actions_embed], view=self)
-            await asyncio.sleep(3)
+            await asyncio.sleep(2)
 
             initial_rematch_ready = {
                 self.challenger_user_id: False,
@@ -4988,35 +4977,25 @@ class OneVOneBattleView(discord.ui.View):
             if self.battle_concluded:
                 return
 
-            self._timeout_resolution_active = True
-            try:
-                challenger_ready = self._is_player_ready_for_turn(self.challenger_user_id)
-                challengee_ready = self._is_player_ready_for_turn(self.challengee_user_id)
-                decision, winner_side, loser_side, reason = self._resolve_timeout_outcome()
+            decision, winner_side, loser_side, reason = self._resolve_timeout_outcome()
 
-                self._append_battle_log(
-                    self._build_timeout_over_log_line(
-                        challenger_ready=challenger_ready,
-                        challengee_ready=challengee_ready,
-                    )
-                )
-                self._append_battle_log(f"⏱️ {reason}")
+            self._append_battle_log(f"⏳ **Battle timed out on Turn {self.turn}.**")
+            self._append_battle_log(f"⏱️ {reason}")
 
-                if decision == "tie" or winner_side is None or loser_side is None:
-                    await self._apply_timeout_tie_outcome(reason)
-                    return
+            if decision == "tie" or winner_side is None or loser_side is None:
+                self._append_battle_log("**Battle Over!** The battle ended in a tie.")
+                await self._apply_timeout_tie_outcome(reason)
+                return
 
-                turn_results = {
-                    "battle_outcome_pre_revive": {
-                        "winner_id": self.challenger_user_id if winner_side == "player" else self.challengee_user_id,
-                        "loser_id": self.challengee_user_id if winner_side == "player" else self.challenger_user_id,
-                        "winner_side": winner_side,
-                        "loser_side": loser_side,
-                    }
+            turn_results = {
+                "battle_outcome_pre_revive": {
+                    "winner_id": self.challenger_user_id if winner_side == "player" else self.challengee_user_id,
+                    "loser_id": self.challengee_user_id if winner_side == "player" else self.challenger_user_id,
+                    "winner_side": winner_side,
+                    "loser_side": loser_side,
                 }
-                await self._apply_battle_outcome_if_resolved(turn_results)
-            finally:
-                self._timeout_resolution_active = False
+            }
+            await self._apply_battle_outcome_if_resolved(turn_results)
 
     def _build_seed_fallback_battle_view(self) -> "OneVOneBattleView":
         seed = self._one_v_one_seed
@@ -6191,7 +6170,7 @@ class BattleOrderPlayerPanelView(discord.ui.View):
     """Ephemeral panel showing party-card pages with local arrow controls."""
 
     def __init__(self, *, battle_order_view: "BattleOrderSelectionView", user_id: int):
-        super().__init__(timeout=240)
+        super().__init__(timeout=300)
         self.battle_order_view = battle_order_view
         self.user_id = user_id
         try:
@@ -6343,7 +6322,7 @@ class BattleOrderPlayerPanelView(discord.ui.View):
 
         if not self.battle_order_view._is_player_order_complete(self.user_id):
             await interaction.response.send_message(
-                "❌ Fill all required active slots first.",
+                "❌ Fill all required active slots and bench positions first.",
                 ephemeral=True,
             )
             return
@@ -6396,7 +6375,7 @@ class BattleOrderSelectionView(discord.ui.View):
         battle_label: str,
         request_source: str = "standard",
     ):
-        super().__init__(timeout=240)
+        super().__init__(timeout=300)
         self.battles_cog = battles_cog
         self.challenger = challenger
         self.challengee = challengee
@@ -6506,7 +6485,7 @@ class BattleOrderSelectionView(discord.ui.View):
 
         selected_bench = self._get_selected_bench_positions(user_id)
         if len(selected_bench) < self.bench_required_count:
-            return "bench_optional"
+            return "bench"
         return "done"
 
     def _build_dropdown_placeholder(self, user_id: int) -> str:
@@ -6515,8 +6494,8 @@ class BattleOrderSelectionView(discord.ui.View):
             return "Choose active slot 1..." if self.active_slot_count > 1 else "Choose active slot..."
         if phase == "active_2":
             return "Choose active slot 2..."
-        if phase == "bench_optional":
-            return "Bench is optional. Add extras or click Confirm..."
+        if phase == "bench":
+            return "Fill the bench..."
         if bool(self.confirmed_by_user.get(user_id)):
             return "Done! Waiting for opponent..."
         if self._is_player_order_complete(user_id):
@@ -6550,7 +6529,7 @@ class BattleOrderSelectionView(discord.ui.View):
             return False
 
         selected_bench = self._get_selected_bench_positions(user_id)
-        if len(selected_bench) > self.bench_required_count:
+        if len(selected_bench) != self.bench_required_count:
             return False
 
         values = [*list(selected_active.values()), *selected_bench]
@@ -6583,7 +6562,7 @@ class BattleOrderSelectionView(discord.ui.View):
             slot_index = int(phase.split("_", 1)[1])
             selected_active[slot_index] = selected_position
             history.append(("active", slot_index))
-        elif phase == "bench_optional":
+        elif phase == "bench":
             selected_bench.append(selected_position)
             history.append(("bench", selected_position))
         else:
@@ -6630,8 +6609,10 @@ class BattleOrderSelectionView(discord.ui.View):
             name = self._get_member_name_by_position(user_id, position)
             if name:
                 bench_names.append(f"{name} (Slot {position})")
-        bench_text = ", ".join(bench_names) if bench_names else "None selected"
-        lines.append(f"▫ Bench (optional): {bench_text}")
+        bench_text = ", ".join(bench_names)
+        bench_done = len(selected_bench) == self.bench_required_count
+        bench_status = "✅" if bench_done else "❌"
+        lines.append(f"{bench_status} Bench: {bench_text}")
         return lines
 
     async def _get_collection_for_user(self, user_id: int) -> dict[str, Any]:
