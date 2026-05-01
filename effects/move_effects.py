@@ -1079,102 +1079,74 @@ class ConditionalFail(BaseEffect):
         triggered = False
         fail_reason = ""
 
-        def _normalize_tags(raw_tags: Any) -> set[str]:
-            normalized_tags: set[str] = set()
-            if isinstance(raw_tags, str):
-                normalized_tags = {
-                    token.strip().lower()
-                    for token in raw_tags.split(",")
-                    if isinstance(token, str) and token.strip()
-                }
-            elif isinstance(raw_tags, list):
-                normalized_tags = {
-                    str(token).strip().lower()
-                    for token in raw_tags
-                    if str(token).strip()
-                }
-            return normalized_tags
-
-        def _get_move_family_key(move_data: Optional[Dict[str, Any]]) -> tuple[str, str] | None:
-            if not isinstance(move_data, dict):
-                return None
-
-            move_tags = _normalize_tags(move_data.get("tags", []))
-            if "protect" in move_tags:
-                return ("protect_family", "protect")
-
-            move_id = move_data.get("id")
-            if move_id is not None:
-                return ("move_id", str(move_id))
-
-            move_name = str(move_data.get("name") or "").strip().lower()
-            if move_name:
-                return ("move_name", move_name)
-
-            return None
-
-        def _get_consecutive_use_streak() -> int:
-            if not isinstance(move, dict):
-                return 0
-
-            current_family_key = _get_move_family_key(move)
-            if current_family_key is None:
-                return 0
-
-            user_key = battle_state.get_character_key(user)
-
-            try:
-                current_turn = int(getattr(battle_state, "turn_count", 1) or 1)
-            except (TypeError, ValueError):
-                current_turn = 1
-
-            expected_turn = current_turn - 1
-            streak = 0
-
-            for history_entry in reversed(getattr(battle_state, "move_history", [])):
-                if not isinstance(history_entry, dict):
-                    continue
-
-                actor = history_entry.get("actor")
-                if not isinstance(actor, dict):
-                    continue
-                if battle_state.get_character_key(actor) != user_key:
-                    continue
-
-                history_turn = history_entry.get("turn")
-                if not isinstance(history_turn, int) or history_turn != expected_turn:
-                    break
-
-                history_move = history_entry.get("move")
-                if _get_move_family_key(history_move) != current_family_key:
-                    break
-
-                streak += 1
-                expected_turn -= 1
-
-            return streak
-
         if self.condition == "consecutive":
-            # Consecutive use means the same move family was used on immediately
-            # previous turns by this character. The fail chance is applied
-            # multiplicatively for each consecutive repeat.
+            # Consecutive use means the same move was used on the immediately
+            # previous turn by this character.
             if move:
-                consecutive_streak = _get_consecutive_use_streak()
-                if consecutive_streak > 0:
-                    try:
-                        base_chance = float(self.chance)
-                    except (TypeError, ValueError):
-                        base_chance = 1.0
-                    base_chance = max(0.0, min(1.0, base_chance))
-                    effective_chance = base_chance ** consecutive_streak
+                raw_tags = move.get("tags", [])
+                move_tags: set[str] = set()
+                if isinstance(raw_tags, str):
+                    move_tags = {
+                        token.strip().lower()
+                        for token in raw_tags.split(",")
+                        if isinstance(token, str) and token.strip()
+                    }
+                elif isinstance(raw_tags, list):
+                    move_tags = {
+                        str(token).strip().lower()
+                        for token in raw_tags
+                        if str(token).strip()
+                    }
 
-                    if random.random() < effective_chance:
-                        triggered = True
-                        fail_reason = (
-                            f"Consecutive use: failed with chance {effective_chance:.2f} "
-                            f"(streak {consecutive_streak})"
-                        )
-                        
+                is_protect_family_move = "protect" in move_tags
+
+                move_state = battle_state.get_move_runtime_state(user, move)
+                last_used_turn = move_state.get("last_used_turn") if isinstance(move_state, dict) else None
+
+                try:
+                    current_turn = int(getattr(battle_state, "turn_count", 1) or 1)
+                except (TypeError, ValueError):
+                    current_turn = 1
+
+                # Protect-family consecutive fail is shared across all protect moves.
+                if is_protect_family_move:
+                    user_key = battle_state.get_character_key(user)
+                    last_user_move = None
+                    for history_entry in reversed(getattr(battle_state, "move_history", [])):
+                        if not isinstance(history_entry, dict):
+                            continue
+                        actor = history_entry.get("actor")
+                        if not isinstance(actor, dict):
+                            continue
+                        if battle_state.get_character_key(actor) != user_key:
+                            continue
+                        last_user_move = history_entry.get("move")
+                        break
+
+                    last_user_move_tags: set[str] = set()
+                    if isinstance(last_user_move, dict):
+                        last_raw_tags = last_user_move.get("tags", [])
+                        if isinstance(last_raw_tags, str):
+                            last_user_move_tags = {
+                                token.strip().lower()
+                                for token in last_raw_tags.split(",")
+                                if isinstance(token, str) and token.strip()
+                            }
+                        elif isinstance(last_raw_tags, list):
+                            last_user_move_tags = {
+                                str(token).strip().lower()
+                                for token in last_raw_tags
+                                if str(token).strip()
+                            }
+
+                    last_move_was_protect_family = "protect" in last_user_move_tags
+                    if last_move_was_protect_family:
+                        last_used_turn = current_turn - 1
+
+                is_consecutive = isinstance(last_used_turn, int) and last_used_turn == (current_turn - 1)
+                if is_consecutive and random.random() < self.chance:
+                    triggered = True
+                    fail_reason = f"Consecutive use: failed with chance {self.chance:.2f}"
         elif self.condition == "target_attacked":
             # Fail when the target is not using an attack/damaging move.
             # Prefer this turn's planned move when available, with last-move fallback.
