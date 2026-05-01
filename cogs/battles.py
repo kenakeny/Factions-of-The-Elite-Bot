@@ -1193,10 +1193,7 @@ class TrainingBattleEndView(discord.ui.View):
             seed = self.training_battle_view._training_seed
             try:
                 new_battle_view = await self._build_fresh_battle_view_cb()
-            except Exception:
-                new_battle_view = self._build_seed_fallback_battle_view_cb()
-
-            if new_battle_view is None:
+            except ValueError as exc:
                 self.rematch_ready[player_name.lower()] = False
                 end_embed = self.training_battle_view._build_battle_end_embed(
                     self.winner_name,
@@ -1207,17 +1204,11 @@ class TrainingBattleEndView(discord.ui.View):
                     character_name=self.training_battle_view.character.get("name", "Character"),
                 )
                 if interaction.message is not None:
-                    try:
-                        await interaction.message.edit(embed=end_embed, view=self)
-                    except (discord.NotFound, discord.HTTPException):
-                        pass
-
-                preflight_error = getattr(self.training_battle_view, "_train_again_preflight_error", None)
-                await interaction.followup.send(
-                    str(preflight_error) if str(preflight_error or "").strip() else "❌ Training requirements are no longer met.",
-                    ephemeral=True,
-                )
+                    await interaction.message.edit(embed=end_embed, view=self)
+                await interaction.followup.send(str(exc) or "❌ Training requirements are no longer met.", ephemeral=True)
                 return
+            except Exception:
+                new_battle_view = self._build_seed_fallback_battle_view_cb()
 
             await new_battle_view._bootstrap_turn_zero_state()
             log_embed, battle_embed, actions_embed = new_battle_view.create_battle_embeds(interaction.user)
