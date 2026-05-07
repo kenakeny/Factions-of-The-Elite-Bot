@@ -1,295 +1,59 @@
-# FOTE Bot – Development Log (v1.1)
+# FOTE — Factions of the Elite
+
+a discord bot for a faction-based competitive RPG inspired by *Classroom of the Elite*. pick your faction, collect characters, build parties, and battle your way to the top.
 
 ---
 
-## Core Files
+## features
 
-### main.py
-- Initializes the Discord bot
-- Loads environment variables (`DISCORD_TOKEN`, `APPLICATION_ID`)
-- Initializes and seeds the database
-- Loads all cogs:
-  - `commands.py`
-  - `shop.py`
-  - `upgrades.py`
-- Syncs slash commands to the configured guild on startup
-- Uses `discord.py` with `app_commands`
+- **factions** — join one of four factions (Ayanokoji, Suzune, Honami, Ryuuen) and earn points for your class
+- **gacha** — roll for characters across five rarity tiers (N → SP), with a pity system and star dupe upgrades up to 25 stars
+- **parties & battles** — build a party of characters and fight in five formats: 1v1, 3v3, 4v4-double, 6v6-single, 6v6-double
+- **gauntlet** — tournament events with faction point multipliers and end-of-event rewards
+- **shop & upgrades** — spend Private Points on items or invest in a 5-tier faction upgrade tree
+- **exams** — Dragon Awakening, a grid-based mini-game with traps, shops, guardians, and face card abilities
 
 ---
 
-### init_db.py
-- Initalizes the database
-- Only ran once
-- 
----
+## stack
 
-### database.py
-- Initializes SQLite database at `data/fote.db`
-- Creates and manages three tables:
-  - `players`
-  - `factions`
-  - `shop`
-- Provides shared `get_connection()` helper
-- Safe to reset by deleting `fote.db`
+- **Python** + `discord.py >=2.6.4` — slash commands, views, modals
+- **aiosqlite** — async SQLite for all game data (`fote.db`, `gacha.db`)
+- **Pillow** — party card image generation
+- **Fly.io** — deployment with a built-in health check server on port 8080
 
 ---
 
-### logger.py
-- Centralized logging utility
-- Sends embeds to a dedicated log channel
-- Used by economy, item, admin, and faction-altering commands
-- Logging failures never interrupt gameplay logic
+## setup
+
+1. **install deps**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+2. **create `.env`**
+   ```
+   DISCORD_TOKEN=your-bot-token
+   APPLICATION_ID=your-app-id
+   GUILD_ID=your-guild-id
+   ```
+
+3. **init the databases**
+   ```bash
+   python -m setup.setup_fote_db
+   python -m setup.setup_gacha_db
+   ```
+
+4. **run**
+   ```bash
+   python bot.py
+   ```
 
 ---
 
-### commands.py
-- Contains all core gameplay commands
-- Uses slash commands (`app_commands`)
-- Enforces:
-  - Faction category restrictions
-  - Role-based access
-  - Admin-only permissions
-- Handles:
-  - Profiles
-  - Items
-  - Economy
-  - Cards
-  - Moderation
-  - Leaderboard
-  - Monthly payouts
+## config
+
+everything tweakable — channel/role IDs, pull rates, damage constants, rarity colors, gauntlet multipliers, upgrade costs — lives in [`config.py`](config.py).
 
 ---
-
-### shop.py
-- Implements the shop system
-- Displays shop UI with select menus
-- Handles purchases and stock updates
-- Supports infinite and limited stock items
-- Inventory-safe JSON handling
-- Includes admin `/restock` command
-
----
-
-### upgrades.py
-- Implements faction upgrade trees
-- Each faction has a 5-level composite upgrade tree
-- Upgrade visibility is locked behind progression
-- Costs are paid in **PPts**
-- Applies some automated effects only
-- Other effects are handled manually by admins
-- Command restrictions:
-  - Must be used in the faction’s own channel
-  - User must have the faction role (admins bypass role check)
-  - Responses are ephemeral
-
----
-
-## Database Structure
-
-### players table
-Stores all player-specific data.
-
-- `player_id` (INTEGER, PK)
-- `username` (TEXT)
-- `faction` (TEXT)
-- `private_points` (INTEGER, PPts)
-- `items` (TEXT, JSON `{item_name: quantity}`)
-- `face_card` (TEXT, nullable)
-- `has_face_card` (INTEGER: 0/1)
-- `ace_cards` (INTEGER)
-- `joined_at` (TIMESTAMP)
-
-Notes:
-- Inventory supports multiple quantities per item
-- JSON corruption protections are in place
-- Ace cards are not stored as items
-
----
-
-### factions table
-Stores faction-wide data.
-
-- `faction_name` (TEXT, PK)
-- `role_id` (INTEGER)
-- `channel_id` (INTEGER)
-- `member_count` (INTEGER)
-- `member_cap` (INTEGER)
-- `faction_points` (INTEGER, FPts)
-- `income_multiplier` (REAL, nullable)
-- `face_card_count` (INTEGER)
-- `upgrade_level` (INTEGER, default 0)
-
----
-
-### shop table
-Stores shop inventory.
-
-- `item_name` (TEXT, PK)
-- `price` (INTEGER, PPts)
-- `stock` (INTEGER or NULL)
-
-Notes:
-- `NULL` stock = infinite
-- Limited stock decreases on purchase
-- Restockable via admin command
-
----
-
-## Factions Implemented
-
-- Ayanokoji
-- Suzune
-- Honami
-- Ryuuen
-
-Each faction has:
-- A unique role
-- A unique channel
-- Shared faction category
-- Independent FPts, caps, upgrades, and members
-
----
-
-## Card System
-
-### Ace Cards
-- Players may hold multiple
-- Stored as `ace_cards`
-- Consumed when issuing challenges
-- Purchasable from shop (limited stock)
-
----
-
-### Face Cards
-- 12 total (King, Queen, Jack of all suits)
-- One per player maximum
-- Stored as text in `face_card`
-- `has_face_card` tracks ownership
-- Grants **1.5× monthly PPts**
-- Face card holders **cannot change factions**
-- Faction ownership tracked via `face_card_count`
-
----
-
-## Shop System
-
-### Items
-
-**Faction Transfer Ticket**
-- Change faction if target is under cap
-- Cannot be used by face card holders
-
-**Faction Swap Ticket**
-- Swap factions with another player
-- Both players must own a ticket
-- Both must accept
-- Tickets consumed only on success
-
-**Money Steal**
-- Steals 50% of another player’s PPts
-- Target receives anonymous DM
-- Limited stock
-
-**Contract**
-- Write and send a binding contract
-- Target can accept or reject
-- Item is consumed **only if accepted**
-- Logged with full contract text
-
-**Forced Participation**
-- Passive item
-- Display-only
-
-**Game Reveal**
-- Passive item
-- Display-only
-
-**Game Manipulate**
-- Passive item
-- Display-only
-
-**Ace Card**
-- Adds +1 Ace card
-- Limited stock
-- Restocked manually by admins
-
----
-
-## Player Commands
-
-### /inrole
-- Lists out members in a role
-
-### /join
-- Join a faction
-- Enforces faction cap
-- Assigns role
-- Inserts into database
-
----
-
-### /profile
-- Ephemeral
-- Multi-page UI:
-  - Page 1: Profile info
-  - Page 2: Ace cards (image + count)
-  - Page 3: Face card (image)
-- Displays:
-  - Faction
-  - PPts
-  - Inventory with quantities
-  - Card status
-
----
-
-### /transfer
-- Transfer PPts to another player
-- 10% tax applied
-- Fully logged
-
----
-
-### /challenge
-- Requires 1 Ace card
-- Creates private thread
-- Only challenger and target added
-
----
-
-### /item
-Unified item command:
-- Dynamically routes logic per item
-- Transfer → faction dropdown
-- Swap → player dropdown + confirmation
-- Contract → modal + accept/reject
-- Money Steal → target selection
-- No item loss on rejection or timeout
-- Passive items do nothing on use
-
----
-
-## Admin Commands
-
-### /inject
-- Add or remove PPts from a player
-
-### /allocate
-- Add or remove FPts from a faction
-
-### /cap
-- Modify faction member cap
-
-### /debug
-- Add/remove:
-  - Ace cards
-  - Face cards
-  - Items
-- Updates faction face-card count
-
-### /kick
-- Removes player from faction
-- Cleans database and roles
-
-### /monthly
-- Distributes PPts monthly
-- Formula:
+> private server bot
