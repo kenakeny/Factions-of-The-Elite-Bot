@@ -2,6 +2,8 @@
 
 a discord bot for a faction-based competitive RPG inspired by *Classroom of the Elite*. pick your faction, collect characters, build parties, and battle your way to the top.
 
+ran in production on Fly.io for a live community server — **170+ active users** and **~1,000 commands/day**.
+
 ---
 
 ## features
@@ -51,9 +53,18 @@ a discord bot for a faction-based competitive RPG inspired by *Classroom of the 
 
 ---
 
-## config
+## project layout
 
-everything tweakable — channel/role IDs, pull rates, damage constants, rarity colors, gauntlet multipliers, upgrade costs — lives in [`config.py`](config.py).
+- `bot.py` — bot entrypoint, cog loader, and Fly.io health check server
+- `cogs/` — slash command modules (factions, gacha, battles, gauntlet, shop, exams)
+- `effects/` — turn-based combat skills, status effects, and battle resolution
+- `data_utils/` — async SQLite persistence helpers (`fote.db`, `gacha.db`)
+- `setup/` — database schema initialization scripts
+- `utils/` — party card image rendering (Pillow) and shared helpers
+- `config.py` — channel/role IDs, pull rates, damage constants, rarity colors, gauntlet multipliers, and upgrade costs
 
 ---
-> private server bot
+
+## license
+
+MIT — see [LICENSE](LICENSE).
