@@ -2,6 +2,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import json
+import sqlite3
 from data_utils.fote_database import get_async_connection
 from utils.logger import log_event
 from cogs.fote import in_faction_category, can_open_menu, close_menu
@@ -92,78 +93,105 @@ class ShopSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         item_name = self.values[0]
-        price, stock = self.items[item_name]
 
-        conn = await get_async_connection()
+        conn = await get_async_connection(isolation_level=None)
+        in_transaction = False
+        error_message = None
+        price = 0
 
-        async with conn.execute("""
-            SELECT private_points, items, ace_cards
-            FROM players
-            WHERE player_id = ?
-        """, (interaction.user.id,)) as cursor:
-            row = await cursor.fetchone()
+        try:
+            await conn.execute("BEGIN IMMEDIATE")
+            in_transaction = True
 
-        if not row:
-            await conn.close()
-            await interaction.response.send_message(
-                "You are not in a faction.",
-                ephemeral=True
-            )
-            return
-
-        ppts, items_json, _ = row
-
-        # SAFE JSON LOAD
-        items_dict = json.loads(items_json) if items_json else {}
-
-        if ppts < price:
-            await conn.close()
-            await interaction.response.send_message(
-                "You do not have enough Private Points.",
-                ephemeral=True
-            )
-            return
-
-        if stock is not None and stock <= 0:
-            await conn.close()
-            await interaction.response.send_message(
-                "This item is out of stock.",
-                ephemeral=True
-            )
-            return
-
-        # Deduct PPts
-        await conn.execute("""
-            UPDATE players
-            SET private_points = private_points - ?
-            WHERE player_id = ?
-        """, (price, interaction.user.id))
-
-        # Apply item
-        if item_name == "Ace Card":
-            await conn.execute("""
-                UPDATE players
-                SET ace_cards = ace_cards + 1
-                WHERE player_id = ?
-            """, (interaction.user.id,))
-        else:
-            items_dict[item_name] = items_dict.get(item_name, 0) + 1
-            await conn.execute("""
-                UPDATE players
-                SET items = ?
-                WHERE player_id = ?
-            """, (json.dumps(items_dict), interaction.user.id))
-
-        # Reduce stock if limited
-        if stock is not None:
-            await conn.execute("""
-                UPDATE shop
-                SET stock = stock - 1
+            async with conn.execute("""
+                SELECT price, stock
+                FROM shop
                 WHERE item_name = ?
-            """, (item_name,))
+            """, (item_name,)) as cursor:
+                shop_row = await cursor.fetchone()
 
-        await conn.commit()
-        await conn.close()
+            if not shop_row:
+                await conn.execute("ROLLBACK")
+                in_transaction = False
+                error_message = "This item is no longer available."
+            else:
+                price, stock = shop_row
+
+                async with conn.execute("""
+                    SELECT private_points, items, ace_cards
+                    FROM players
+                    WHERE player_id = ?
+                """, (interaction.user.id,)) as cursor:
+                    row = await cursor.fetchone()
+
+                if not row:
+                    await conn.execute("ROLLBACK")
+                    in_transaction = False
+                    error_message = "You are not in a faction."
+                else:
+                    _, items_json, _ = row
+
+                    # Decrement stock before charging so we fail cleanly if sold out.
+                    if stock is not None:
+                        async with conn.execute("""
+                            UPDATE shop
+                            SET stock = stock - 1
+                            WHERE item_name = ? AND stock > 0
+                        """, (item_name,)) as cursor:
+                            if cursor.rowcount == 0:
+                                await conn.execute("ROLLBACK")
+                                in_transaction = False
+                                error_message = "This item is out of stock."
+
+                    if error_message is None:
+                        async with conn.execute("""
+                            UPDATE players
+                            SET private_points = private_points - ?
+                            WHERE player_id = ? AND private_points >= ?
+                        """, (price, interaction.user.id, price)) as cursor:
+                            if cursor.rowcount == 0:
+                                await conn.execute("ROLLBACK")
+                                in_transaction = False
+                                error_message = "You do not have enough Private Points."
+
+                    if error_message is None:
+                        # Update inventory inside the same BEGIN IMMEDIATE transaction
+                        # so concurrent purchases cannot overwrite each other's items JSON.
+                        if item_name == "Ace Card":
+                            await conn.execute("""
+                                UPDATE players
+                                SET ace_cards = ace_cards + 1
+                                WHERE player_id = ?
+                            """, (interaction.user.id,))
+                        else:
+                            items_dict = json.loads(items_json) if items_json else {}
+                            items_dict[item_name] = items_dict.get(item_name, 0) + 1
+                            await conn.execute("""
+                                UPDATE players
+                                SET items = ?
+                                WHERE player_id = ?
+                            """, (json.dumps(items_dict), interaction.user.id))
+
+                        await conn.execute("COMMIT")
+                        in_transaction = False
+        except Exception:
+            if in_transaction:
+                try:
+                    await conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        finally:
+            await conn.close()
+
+        if error_message is not None:
+            await interaction.response.send_message(
+                error_message,
+                ephemeral=True
+            )
+            return
+
+        close_menu("shop", interaction.user.id)
 
         # -------- LOG EVENT --------
         await log_event(
@@ -176,8 +204,6 @@ class ShopSelect(discord.ui.Select):
             ),
             color=discord.Color.gold()
         )
-
-        close_menu("shop", interaction.user.id)
 
         await interaction.response.send_message(
             f"✅ Purchased **{item_name}** for **{price:,} PPts**.",
@@ -301,8 +327,8 @@ class Shop(commands.Cog):
 
         await conn.execute("""
             UPDATE shop
-            SET stock = stock + ?
-            WHERE item_name = ?
+            SET stock = MAX(0, stock + ?)
+            WHERE item_name = ? AND stock IS NOT NULL
         """, (amount, item.value))
 
         await conn.commit()

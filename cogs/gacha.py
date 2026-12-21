@@ -538,8 +538,13 @@ class GachaCog(commands.Cog):
         current_pity = await fote_db.get_pity_meter(user_id)
         pity_ready = (pity_cost is not None and current_pity >= pity_cost)
         
-        # Use the freebie
-        await fote_db.use_freebie(user_id)
+        # Use the freebie atomically so concurrent invocations cannot both roll
+        if not await fote_db.use_freebie(user_id):
+            await interaction.response.send_message(
+                "❌ You've already used your freebie! Come back tomorrow.",
+                ephemeral=True
+            )
+            return
         
         # Perform the roll
         pity_claimed = False

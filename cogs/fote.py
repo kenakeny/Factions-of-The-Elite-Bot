@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 import json
+import sqlite3
 from data_utils.fote_database import get_async_connection, initialize_player_parties
 from utils.logger import log_event
 
@@ -403,49 +404,73 @@ class FOTECog(commands.Cog):
             )
             return
 
-        conn = await get_async_connection()
-
-        async with conn.execute(
-            "SELECT private_points FROM players WHERE player_id = ?",
-            (interaction.user.id,)
-        ) as cursor:
-            sender = await cursor.fetchone()
-
-        async with conn.execute(
-            "SELECT private_points FROM players WHERE player_id = ?",
-            (member.id,)
-        ) as cursor:
-            receiver = await cursor.fetchone()
-
-        if not sender or not receiver:
-            await conn.close()
-            await interaction.response.send_message(
-                "Both players must be registered.",
-                ephemeral=True
-            )
-            return
-
-        if sender[0] < amount:
-            await conn.close()
-            await interaction.response.send_message(
-                "You do not have enough PPts.",
-                ephemeral=True
-            )
-            return
-
+        conn = await get_async_connection(isolation_level=None)
+        in_transaction = False
+        error_message = None
         received = int(amount * 0.9)
 
-        await conn.execute(
-            "UPDATE players SET private_points = private_points - ? WHERE player_id = ?",
-            (amount, interaction.user.id)
-        )
-        await conn.execute(
-            "UPDATE players SET private_points = private_points + ? WHERE player_id = ?",
-            (received, member.id)
-        )
+        try:
+            await conn.execute("BEGIN IMMEDIATE")
+            in_transaction = True
 
-        await conn.commit()
-        await conn.close()
+            async with conn.execute(
+                "SELECT private_points FROM players WHERE player_id = ?",
+                (interaction.user.id,)
+            ) as cursor:
+                sender = await cursor.fetchone()
+
+            async with conn.execute(
+                "SELECT private_points FROM players WHERE player_id = ?",
+                (member.id,)
+            ) as cursor:
+                receiver = await cursor.fetchone()
+
+            if not sender or not receiver:
+                await conn.execute("ROLLBACK")
+                in_transaction = False
+                error_message = "Both players must be registered."
+            else:
+                async with conn.execute(
+                    """
+                    UPDATE players
+                    SET private_points = private_points - ?
+                    WHERE player_id = ? AND private_points >= ?
+                    """,
+                    (amount, interaction.user.id, amount)
+                ) as cursor:
+                    if cursor.rowcount == 0:
+                        await conn.execute("ROLLBACK")
+                        in_transaction = False
+                        error_message = "You do not have enough PPts."
+
+                if error_message is None:
+                    async with conn.execute(
+                        "UPDATE players SET private_points = private_points + ? WHERE player_id = ?",
+                        (received, member.id)
+                    ) as cursor:
+                        if cursor.rowcount == 0:
+                            await conn.execute("ROLLBACK")
+                            in_transaction = False
+                            error_message = "Both players must be registered."
+                        else:
+                            await conn.execute("COMMIT")
+                            in_transaction = False
+        except Exception:
+            if in_transaction:
+                try:
+                    await conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        finally:
+            await conn.close()
+
+        if error_message is not None:
+            await interaction.response.send_message(
+                error_message,
+                ephemeral=True
+            )
+            return
 
         # -------- LOG EVENT --------
         await log_event(
@@ -702,50 +727,103 @@ class FOTECog(commands.Cog):
                             target_faction = self.values[0]
 
                             # Open new connection for this interaction
-                            conn = await get_async_connection()
+                            conn = await get_async_connection(isolation_level=None)
+                            in_transaction = False
+                            error_message = None
+                            current_faction = None
 
-                            async with conn.execute("""
-                                SELECT member_count, member_cap
-                                FROM factions
-                                WHERE faction_name = ?
-                            """, (target_faction,)) as cursor:
-                                row = await cursor.fetchone()
-                                count, cap = row
+                            try:
+                                await conn.execute("BEGIN IMMEDIATE")
+                                in_transaction = True
 
-                            if count >= cap:
+                                async with conn.execute("""
+                                    SELECT items, faction, has_face_card
+                                    FROM players
+                                    WHERE player_id = ?
+                                """, (interaction.user.id,)) as cursor:
+                                    player_row = await cursor.fetchone()
+
+                                if not player_row:
+                                    await conn.execute("ROLLBACK")
+                                    in_transaction = False
+                                    error_message = "You are not registered in the game."
+                                else:
+                                    live_items_json, current_faction, live_has_face_card = player_row
+                                    live_items = json.loads(live_items_json) if live_items_json else {}
+
+                                    if live_has_face_card:
+                                        await conn.execute("ROLLBACK")
+                                        in_transaction = False
+                                        error_message = "Face card holders cannot change factions."
+                                    elif live_items.get(item_name, 0) <= 0:
+                                        await conn.execute("ROLLBACK")
+                                        in_transaction = False
+                                        error_message = f"You no longer have a **{item_name}**."
+                                    elif current_faction == target_faction:
+                                        await conn.execute("ROLLBACK")
+                                        in_transaction = False
+                                        error_message = "You are already in that faction."
+                                    else:
+                                        async with conn.execute("""
+                                            SELECT member_count, member_cap
+                                            FROM factions
+                                            WHERE faction_name = ?
+                                        """, (target_faction,)) as cursor:
+                                            row = await cursor.fetchone()
+
+                                        if not row:
+                                            await conn.execute("ROLLBACK")
+                                            in_transaction = False
+                                            error_message = "That faction does not exist."
+                                        else:
+                                            count, cap = row
+                                            if count >= cap:
+                                                await conn.execute("ROLLBACK")
+                                                in_transaction = False
+                                                error_message = "That faction is currently full."
+                                            else:
+                                                # Consume from the live inventory read inside BEGIN IMMEDIATE.
+                                                live_items[item_name] -= 1
+                                                if live_items[item_name] <= 0:
+                                                    del live_items[item_name]
+
+                                                await conn.execute("""
+                                                    UPDATE players
+                                                    SET faction = ?, items = ?
+                                                    WHERE player_id = ?
+                                                """, (target_faction, json.dumps(live_items), interaction.user.id))
+
+                                                await conn.execute("""
+                                                    UPDATE factions SET member_count = member_count - 1
+                                                    WHERE faction_name = ?
+                                                """, (current_faction,))
+                                                await conn.execute("""
+                                                    UPDATE factions SET member_count = member_count + 1
+                                                    WHERE faction_name = ?
+                                                """, (target_faction,))
+
+                                                await conn.execute("COMMIT")
+                                                in_transaction = False
+                            except Exception:
+                                if in_transaction:
+                                    try:
+                                        await conn.execute("ROLLBACK")
+                                    except sqlite3.Error:
+                                        pass
+                                raise
+                            finally:
                                 await conn.close()
+
+                            if error_message is not None:
                                 close_menu("item", interaction.user.id)
                                 await fi.response.send_message(
-                                    "That faction is currently full.",
+                                    error_message,
                                     ephemeral=True
                                 )
                                 return
 
-                            # consume item
-                            items[item_name] -= 1
-                            if items[item_name] <= 0:
-                                del items[item_name]
-
-                            await conn.execute("""
-                                UPDATE players
-                                SET faction = ?, items = ?
-                                WHERE player_id = ?
-                            """, (target_faction, json.dumps(items), interaction.user.id))
-
-                            await conn.execute("""
-                                UPDATE factions SET member_count = member_count - 1
-                                WHERE faction_name = ?
-                            """, (faction,))
-                            await conn.execute("""
-                                UPDATE factions SET member_count = member_count + 1
-                                WHERE faction_name = ?
-                            """, (target_faction,))
-
-                            await conn.commit()
-                            await conn.close()
-
                             await interaction.user.remove_roles(
-                                interaction.guild.get_role(FACTION_ROLES[faction])
+                                interaction.guild.get_role(FACTION_ROLES[current_faction])
                             )
                             await interaction.user.add_roles(
                                 interaction.guild.get_role(FACTION_ROLES[target_faction])
@@ -755,7 +833,7 @@ class FOTECog(commands.Cog):
                                 bot=interaction.client,
                                 title="Faction Transfer",
                                 description=(
-                                    f"{interaction.user} transferred from **{faction}** "
+                                    f"{interaction.user} transferred from **{current_faction}** "
                                     f"to **{target_faction}**"
                                 )
                             )
@@ -835,34 +913,98 @@ class FOTECog(commands.Cog):
                                         return
 
                                     # Open new connection for accept action
-                                    conn2 = await get_async_connection()
+                                    conn2 = await get_async_connection(isolation_level=None)
+                                    in_transaction = False
+                                    error_message = None
+                                    sender_faction = None
+                                    target_faction = None
 
-                                    items[item_name] -= 1
-                                    t_items[item_name] -= 1
+                                    try:
+                                        await conn2.execute("BEGIN IMMEDIATE")
+                                        in_transaction = True
 
-                                    if items[item_name] <= 0:
-                                        del items[item_name]
-                                    if t_items[item_name] <= 0:
-                                        del t_items[item_name]
+                                        if interaction.user.id == target.id:
+                                            await conn2.execute("ROLLBACK")
+                                            in_transaction = False
+                                            error_message = "Swap not possible."
+                                        else:
+                                            async with conn2.execute("""
+                                                SELECT faction, items, has_face_card
+                                                FROM players
+                                                WHERE player_id = ?
+                                            """, (interaction.user.id,)) as cursor:
+                                                sender_row = await cursor.fetchone()
 
-                                    await conn2.execute("""
-                                        UPDATE players SET faction=?, items=?
-                                        WHERE player_id=?
-                                    """, (t_faction, json.dumps(items), interaction.user.id))
-                                    await conn2.execute("""
-                                        UPDATE players SET faction=?, items=?
-                                        WHERE player_id=?
-                                    """, (faction, json.dumps(t_items), target.id))
+                                            async with conn2.execute("""
+                                                SELECT faction, items, has_face_card
+                                                FROM players
+                                                WHERE player_id = ?
+                                            """, (target.id,)) as cursor:
+                                                target_row = await cursor.fetchone()
 
-                                    await conn2.commit()
-                                    await conn2.close()
+                                            if not sender_row or not target_row:
+                                                await conn2.execute("ROLLBACK")
+                                                in_transaction = False
+                                                error_message = "Swap not possible."
+                                            else:
+                                                sender_faction, s_items_json, s_has_face = sender_row
+                                                target_faction, t_items_json, t_has_face = target_row
+                                                s_items = json.loads(s_items_json) if s_items_json else {}
+                                                t_items = json.loads(t_items_json) if t_items_json else {}
+
+                                                if (
+                                                    s_has_face
+                                                    or t_has_face
+                                                    or s_items.get(item_name, 0) <= 0
+                                                    or t_items.get(item_name, 0) <= 0
+                                                ):
+                                                    await conn2.execute("ROLLBACK")
+                                                    in_transaction = False
+                                                    error_message = "Swap not possible."
+                                                else:
+                                                    s_items[item_name] -= 1
+                                                    t_items[item_name] -= 1
+
+                                                    if s_items[item_name] <= 0:
+                                                        del s_items[item_name]
+                                                    if t_items[item_name] <= 0:
+                                                        del t_items[item_name]
+
+                                                    await conn2.execute("""
+                                                        UPDATE players SET faction=?, items=?
+                                                        WHERE player_id=?
+                                                    """, (target_faction, json.dumps(s_items), interaction.user.id))
+                                                    await conn2.execute("""
+                                                        UPDATE players SET faction=?, items=?
+                                                        WHERE player_id=?
+                                                    """, (sender_faction, json.dumps(t_items), target.id))
+
+                                                    await conn2.execute("COMMIT")
+                                                    in_transaction = False
+                                    except Exception:
+                                        if in_transaction:
+                                            try:
+                                                await conn2.execute("ROLLBACK")
+                                            except sqlite3.Error:
+                                                pass
+                                        raise
+                                    finally:
+                                        await conn2.close()
+
+                                    if error_message is not None:
+                                        close_menu("item", interaction.user.id)
+                                        await bi.response.edit_message(
+                                            content=error_message,
+                                            view=None
+                                        )
+                                        return
 
                                     await log_event(
                                         bot=interaction.client,
                                         title="Faction Swap",
                                         description=(
                                             f"{interaction.user} ↔ {target}\n"
-                                            f"{faction} ↔ {t_faction}"
+                                            f"{sender_faction} ↔ {target_faction}"
                                         )
                                     )
 
@@ -914,46 +1056,89 @@ class FOTECog(commands.Cog):
                             target = self.values[0]
 
                             # Open new connection for this interaction
-                            conn = await get_async_connection()
+                            conn = await get_async_connection(isolation_level=None)
+                            in_transaction = False
+                            error_message = None
+                            stolen = 0
 
-                            async with conn.execute("""
-                                SELECT private_points
-                                FROM players
-                                WHERE player_id = ?
-                            """, (target.id,)) as cursor:
-                                row = await cursor.fetchone()
+                            try:
+                                await conn.execute("BEGIN IMMEDIATE")
+                                in_transaction = True
 
-                            if not row:
+                                async with conn.execute("""
+                                    SELECT items
+                                    FROM players
+                                    WHERE player_id = ?
+                                """, (interaction.user.id,)) as cursor:
+                                    attacker_row = await cursor.fetchone()
+
+                                async with conn.execute("""
+                                    SELECT private_points
+                                    FROM players
+                                    WHERE player_id = ?
+                                """, (target.id,)) as cursor:
+                                    target_row = await cursor.fetchone()
+
+                                if not attacker_row:
+                                    await conn.execute("ROLLBACK")
+                                    in_transaction = False
+                                    error_message = "You are not registered in the game."
+                                elif not target_row:
+                                    await conn.execute("ROLLBACK")
+                                    in_transaction = False
+                                    error_message = "Invalid target."
+                                else:
+                                    live_items = json.loads(attacker_row[0]) if attacker_row[0] else {}
+                                    if live_items.get(item_name, 0) <= 0:
+                                        await conn.execute("ROLLBACK")
+                                        in_transaction = False
+                                        error_message = f"You no longer have a **{item_name}**."
+                                    else:
+                                        stolen = target_row[0] // 2
+
+                                        async with conn.execute("""
+                                            UPDATE players SET private_points = private_points - ?
+                                            WHERE player_id = ? AND private_points >= ?
+                                        """, (stolen, target.id, stolen)) as cursor:
+                                            if cursor.rowcount == 0:
+                                                await conn.execute("ROLLBACK")
+                                                in_transaction = False
+                                                error_message = "Steal failed due to a balance change."
+
+                                        if error_message is None:
+                                            await conn.execute("""
+                                                UPDATE players SET private_points = private_points + ?
+                                                WHERE player_id = ?
+                                            """, (stolen, interaction.user.id))
+
+                                            live_items[item_name] -= 1
+                                            if live_items[item_name] <= 0:
+                                                del live_items[item_name]
+
+                                            await conn.execute("""
+                                                UPDATE players SET items = ?
+                                                WHERE player_id = ?
+                                            """, (json.dumps(live_items), interaction.user.id))
+
+                                            await conn.execute("COMMIT")
+                                            in_transaction = False
+                            except Exception:
+                                if in_transaction:
+                                    try:
+                                        await conn.execute("ROLLBACK")
+                                    except sqlite3.Error:
+                                        pass
+                                raise
+                            finally:
                                 await conn.close()
+
+                            if error_message is not None:
                                 close_menu("item", interaction.user.id)
                                 await si.response.send_message(
-                                    "Invalid target.",
+                                    error_message,
                                     ephemeral=True
                                 )
                                 return
-
-                            stolen = row[0] // 2
-
-                            await conn.execute("""
-                                UPDATE players SET private_points = private_points - ?
-                                WHERE player_id = ?
-                            """, (stolen, target.id))
-                            await conn.execute("""
-                                UPDATE players SET private_points = private_points + ?
-                                WHERE player_id = ?
-                            """, (stolen, interaction.user.id))
-
-                            items[item_name] -= 1
-                            if items[item_name] <= 0:
-                                del items[item_name]
-
-                            await conn.execute("""
-                                UPDATE players SET items = ?
-                                WHERE player_id = ?
-                            """, (json.dumps(items), interaction.user.id))
-
-                            await conn.commit()
-                            await conn.close()
 
                             await log_event(
                                 bot=interaction.client,

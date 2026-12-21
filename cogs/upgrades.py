@@ -1,3 +1,5 @@
+import sqlite3
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -49,20 +51,22 @@ class Upgrades(commands.Cog):
             return
         
         conn = await get_async_connection()
-        cursor = await conn.cursor()
+        try:
+            cursor = await conn.cursor()
 
-        await cursor.execute(
-            """
-            SELECT faction_name, role_id, upgrade_level, upgrade_progress
-            FROM factions
-            WHERE channel_id = ?
-            """,
-            (interaction.channel_id,)
-        )
-        row = await cursor.fetchone()
+            await cursor.execute(
+                """
+                SELECT faction_name, role_id, upgrade_level, upgrade_progress
+                FROM factions
+                WHERE channel_id = ?
+                """,
+                (interaction.channel_id,)
+            )
+            row = await cursor.fetchone()
+        finally:
+            await conn.close()
 
         if not row:
-            await conn.close()
             await interaction.response.send_message(
                 "❌ This must be used in your own faction channel.",
                 ephemeral=True
@@ -78,7 +82,6 @@ class Upgrades(commands.Cog):
         has_role = any(r.id == role_id for r in interaction.user.roles)
 
         if not is_admin and not has_role:
-            await conn.close()
             await interaction.response.send_message(
                 f"Only **{faction}** members can use this.",
                 ephemeral=True
@@ -165,150 +168,163 @@ class Upgrades(commands.Cog):
                 self.origin_message = origin_message
 
             async def on_submit(self, mi: discord.Interaction):
-                conn = await get_async_connection()
-                cursor = await conn.cursor()
+                conn = await get_async_connection(isolation_level=None)
+                in_transaction = False
                 faction = self.faction
-                # re-fetch faction state (prevents race issues)
-                await cursor.execute(
-                    """
-                    SELECT upgrade_level, upgrade_progress
-                    FROM factions
-                    WHERE faction_name = ?
-                    """,
-                    (faction,)
-                )
-                faction_row = await cursor.fetchone()
-                if not faction_row:
-                    await mi.response.send_message(
-                        "❌ Faction data was not found.", ephemeral=True
-                    )
-                    await conn.close()
-                    close_menu("upgrade", interaction.user.id)
-                    return
-
-                lvl, prog = faction_row
-                lvl = lvl or 0
-                prog = min(prog or 0, TOTAL_COST)
-
-                await cursor.execute(
-                    """
-                    SELECT private_points
-                    FROM players
-                    WHERE player_id = ?
-                    """,
-                    (mi.user.id,)
-                )
-                prow = await cursor.fetchone()
-
-                raw = self.amount.value.strip()
-                if not raw.isdigit():
-                    await mi.response.send_message(
-                        "❌ Please enter **numbers only**.", ephemeral=True
-                    )
-                    await conn.close()
-                    close_menu("upgrade", interaction.user.id)
-                    return
-                amount = int(raw)
-                if amount <= 0:
-                    await mi.response.send_message(
-                        "❌ Amount must be greater than zero.", ephemeral=True
-                    )
-                    await conn.close()
-                    close_menu("upgrade", interaction.user.id)
-                    return
-                if not prow or prow[0] <= 0:
-                    await mi.response.send_message(
-                        "❌ You have no PPts to contribute.", ephemeral=True
-                    )
-                    await conn.close()
-                    close_menu("upgrade", interaction.user.id)
-                    return
-
-                available = prow[0]
-                remaining = TOTAL_COST - prog
-                if remaining <= 0:
-                    await mi.response.send_message(
-                        "❌ All upgrades are already complete.", ephemeral=True
-                    )
-                    await conn.close()
-                    close_menu("upgrade", interaction.user.id)
-                    return
-
-                if amount > available:
-                    await mi.response.send_message(
-                        f"❌ Not enough PPts. You currently have **{available:,} PPts**.",
-                        ephemeral=True,
-                    )
-                    await conn.close()
-                    close_menu("upgrade", interaction.user.id)
-                    return
-
-                to_take = amount
-
-                # Calculate how much can actually be invested
-                actual_invested = min(to_take, remaining)
-                refund = to_take - actual_invested
-
-                new_progress = min(prog + actual_invested, TOTAL_COST)
-
+                error_message = None
+                lvl = 0
                 new_level = 0
-                for i in range(1, 6):
-                    if new_progress >= completed_cost(i):
-                        new_level = i
+                new_progress = 0
+                levels_gained = 0
+                to_take = 0
+                refund = 0
 
-                levels_gained = max(0, new_level - lvl)
+                try:
+                    await conn.execute("BEGIN IMMEDIATE")
+                    in_transaction = True
 
-                # deduct PPts (the full amount attempted)
-                await cursor.execute(
-                    """
-                    UPDATE players
-                    SET private_points = private_points - ?
-                    WHERE player_id = ?
-                    """,
-                    (to_take, mi.user.id)
-                )
-
-                # refund excess PPts if any
-                if refund > 0:
-                    await cursor.execute(
+                    # re-fetch faction state inside the write transaction (prevents race issues)
+                    async with conn.execute(
                         """
-                        UPDATE players
-                        SET private_points = private_points + ?
-                        WHERE player_id = ?
-                        """,
-                        (refund, mi.user.id)
-                    )
-
-                # update faction
-                await cursor.execute(
-                    """
-                    UPDATE factions
-                    SET upgrade_progress = ?,
-                        upgrade_level = ?,
-                        faction_points = faction_points + ?
-                    WHERE faction_name = ?
-                    """,
-                    (
-                        new_progress,
-                        new_level,
-                        levels_gained * 10,
-                        faction
-                    )
-                )
-
-                # level 4 multiplier (only once)
-                if lvl < 4 <= new_level:
-                    await cursor.execute(
-                        """
-                        UPDATE factions
-                        SET income_multiplier = 1.25
+                        SELECT upgrade_level, upgrade_progress
+                        FROM factions
                         WHERE faction_name = ?
                         """,
                         (faction,)
-                    )
+                    ) as cursor:
+                        faction_row = await cursor.fetchone()
 
-                await conn.commit()
-                await conn.close()
+                    if not faction_row:
+                        await conn.execute("ROLLBACK")
+                        in_transaction = False
+                        error_message = "❌ Faction data was not found."
+                    else:
+                        lvl, prog = faction_row
+                        lvl = lvl or 0
+                        prog = min(prog or 0, TOTAL_COST)
+
+                        async with conn.execute(
+                            """
+                            SELECT private_points
+                            FROM players
+                            WHERE player_id = ?
+                            """,
+                            (mi.user.id,)
+                        ) as cursor:
+                            prow = await cursor.fetchone()
+
+                        raw = self.amount.value.strip()
+                        if not raw.isdigit():
+                            await conn.execute("ROLLBACK")
+                            in_transaction = False
+                            error_message = "❌ Please enter **numbers only**."
+                        else:
+                            amount = int(raw)
+                            if amount <= 0:
+                                await conn.execute("ROLLBACK")
+                                in_transaction = False
+                                error_message = "❌ Amount must be greater than zero."
+                            elif not prow or prow[0] <= 0:
+                                await conn.execute("ROLLBACK")
+                                in_transaction = False
+                                error_message = "❌ You have no PPts to contribute."
+                            else:
+                                available = prow[0]
+                                remaining = TOTAL_COST - prog
+                                if remaining <= 0:
+                                    await conn.execute("ROLLBACK")
+                                    in_transaction = False
+                                    error_message = "❌ All upgrades are already complete."
+                                elif amount > available:
+                                    await conn.execute("ROLLBACK")
+                                    in_transaction = False
+                                    error_message = f"❌ Not enough PPts. You currently have **{available:,} PPts**."
+                                else:
+                                    to_take = amount
+
+                                    # Calculate how much can actually be invested
+                                    actual_invested = min(to_take, remaining)
+                                    refund = to_take - actual_invested
+
+                                    new_progress = min(prog + actual_invested, TOTAL_COST)
+
+                                    new_level = 0
+                                    for i in range(1, 6):
+                                        if new_progress >= completed_cost(i):
+                                            new_level = i
+
+                                    levels_gained = max(0, new_level - lvl)
+
+                                    # Atomically deduct PPts (the full amount attempted)
+                                    async with conn.execute(
+                                        """
+                                        UPDATE players
+                                        SET private_points = private_points - ?
+                                        WHERE player_id = ? AND private_points >= ?
+                                        """,
+                                        (to_take, mi.user.id, to_take)
+                                    ) as cursor:
+                                        if cursor.rowcount == 0:
+                                            await conn.execute("ROLLBACK")
+                                            in_transaction = False
+                                            error_message = f"❌ Not enough PPts. You currently have **{available:,} PPts**."
+
+                                    if error_message is None:
+                                        # refund excess PPts if any
+                                        if refund > 0:
+                                            await conn.execute(
+                                                """
+                                                UPDATE players
+                                                SET private_points = private_points + ?
+                                                WHERE player_id = ?
+                                                """,
+                                                (refund, mi.user.id)
+                                            )
+
+                                        # update faction
+                                        await conn.execute(
+                                            """
+                                            UPDATE factions
+                                            SET upgrade_progress = ?,
+                                                upgrade_level = ?,
+                                                faction_points = faction_points + ?
+                                            WHERE faction_name = ?
+                                            """,
+                                            (
+                                                new_progress,
+                                                new_level,
+                                                levels_gained * 10,
+                                                faction
+                                            )
+                                        )
+
+                                        # level 4 multiplier (only once)
+                                        if lvl < 4 <= new_level:
+                                            await conn.execute(
+                                                """
+                                                UPDATE factions
+                                                SET income_multiplier = 1.25
+                                                WHERE faction_name = ?
+                                                """,
+                                                (faction,)
+                                            )
+
+                                        await conn.execute("COMMIT")
+                                        in_transaction = False
+                except Exception:
+                    if in_transaction:
+                        try:
+                            await conn.execute("ROLLBACK")
+                        except sqlite3.Error:
+                            pass
+                    raise
+                finally:
+                    await conn.close()
+
+                if error_message is not None:
+                    await mi.response.send_message(error_message, ephemeral=True)
+                    close_menu("upgrade", interaction.user.id)
+                    return
 
                 # -------- LOG EVENT (investment) --------
                 await log_event(

@@ -23,9 +23,9 @@ def get_connection():
     conn.execute("PRAGMA journal_mode=WAL")  # Enable WAL mode for better concurrency
     return conn
 
-async def get_async_connection():
+async def get_async_connection(isolation_level: Optional[str] = ""):
     """Get asynchronous database connection (for Discord commands)"""
-    conn = await aiosqlite.connect(FOTE_DB, timeout=10.0)
+    conn = await aiosqlite.connect(FOTE_DB, timeout=10.0, isolation_level=isolation_level)
     await conn.execute("PRAGMA journal_mode=WAL")  # Enable WAL mode for better concurrency
     return conn
 
@@ -104,10 +104,10 @@ async def update_username(user_id: int, new_username: str) -> bool:
     Update the username for a given user_id in the database.
     Returns True if a row was updated, False otherwise.
     """
-    db_path = os.path.join(DB_DIRECTORY, "fote.db")
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
         cursor = await db.execute(
-            "UPDATE users SET username = ? WHERE player_id = ?",
+            "UPDATE players SET username = ? WHERE player_id = ?",
             (new_username, user_id)
         )
         await db.commit()
@@ -130,22 +130,12 @@ async def use_freebie(user_id: int) -> bool:
     """Mark freebie as used (set to 0). Returns True if successful, False if no freebie available."""
     async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
         await db.execute("PRAGMA journal_mode=WAL")
-        # Check if they have a freebie
-        async with db.execute(
-            "SELECT has_freebie FROM players WHERE player_id = ?",
-            (user_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            if not row or row[0] == 0:
-                return False
-        
-        # Mark freebie as used
-        await db.execute(
-            "UPDATE players SET has_freebie = 0 WHERE player_id = ?",
+        cursor = await db.execute(
+            "UPDATE players SET has_freebie = 0 WHERE player_id = ? AND has_freebie = 1",
             (user_id,)
         )
         await db.commit()
-        return True
+        return cursor.rowcount > 0
 
 async def reset_all_freebies():
     """Reset all users' freebies to 1 at midnight UTC. Call this function daily."""
@@ -197,27 +187,17 @@ async def remove_stardust(user_id: int, amount: int) -> bool:
     Remove currency from user's balance
     Returns True if successful, False if insufficient funds
     """
+    if amount < 0:
+        return False
     async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
         await db.execute("PRAGMA journal_mode=WAL")
-        # Check current balance
-        async with db.execute(
-            "SELECT stardust FROM players WHERE player_id = ?",
-            (user_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            current = row[0] if row else 0
-        
-        if current < amount:
-            return False
-        
-        # Deduct currency
-        await db.execute("""
+        cursor = await db.execute("""
             UPDATE players
             SET stardust = stardust - ?
-            WHERE player_id = ?
-        """, (amount, user_id))
+            WHERE player_id = ? AND stardust >= ?
+        """, (amount, user_id, amount))
         await db.commit()
-        return True
+        return cursor.rowcount > 0
 
 
 # ===== ASYNC GAUNTLET POINT OPERATIONS =====
@@ -277,25 +257,17 @@ async def remove_gauntlet_points(user_id: int, amount: int) -> bool:
     Remove gauntlet points from user's balance.
     Returns True if successful, False if insufficient points.
     """
+    if amount < 0:
+        return False
     async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
         await db.execute("PRAGMA journal_mode=WAL")
-        async with db.execute(
-            "SELECT gauntlet_points FROM players WHERE player_id = ?",
-            (user_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            current = row[0] if row else 0
-
-        if current < amount:
-            return False
-
-        await db.execute("""
+        cursor = await db.execute("""
             UPDATE players
             SET gauntlet_points = gauntlet_points - ?
-            WHERE player_id = ?
-        """, (amount, user_id))
+            WHERE player_id = ? AND gauntlet_points >= ?
+        """, (amount, user_id, amount))
         await db.commit()
-        return True
+        return cursor.rowcount > 0
 
 
 # ===== ASYNC FACTION POINTS OPERATIONS =====
@@ -329,25 +301,17 @@ async def remove_faction_points(faction_name: str, amount: int) -> bool:
     Remove faction points from faction's balance.
     Returns True if successful, False if insufficient points.
     """
+    if amount < 0:
+        return False
     async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
         await db.execute("PRAGMA journal_mode=WAL")
-        async with db.execute(
-            "SELECT faction_points FROM factions WHERE faction_name = ?",
-            (faction_name,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            current = row[0] if row else 0
-
-        if current < amount:
-            return False
-
-        await db.execute("""
+        cursor = await db.execute("""
             UPDATE factions
             SET faction_points = faction_points - ?
-            WHERE faction_name = ?
-        """, (amount, faction_name))
+            WHERE faction_name = ? AND faction_points >= ?
+        """, (amount, faction_name, amount))
         await db.commit()
-        return True
+        return cursor.rowcount > 0
 
 
 async def get_player_faction(user_id: int) -> str | None:
@@ -600,27 +564,17 @@ async def remove_private_points(user_id: int, amount: int) -> bool:
     Remove private points from user's balance
     Returns True if successful, False if insufficient funds
     """
+    if amount < 0:
+        return False
     async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
         await db.execute("PRAGMA journal_mode=WAL")
-        # Check current balance
-        async with db.execute(
-            "SELECT private_points FROM players WHERE player_id = ?",
-            (user_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            current = row[0] if row else 0
-        
-        if current < amount:
-            return False
-        
-        # Deduct private points
-        await db.execute("""
+        cursor = await db.execute("""
             UPDATE players
             SET private_points = private_points - ?
-            WHERE player_id = ?
-        """, (amount, user_id))
+            WHERE player_id = ? AND private_points >= ?
+        """, (amount, user_id, amount))
         await db.commit()
-        return True
+        return cursor.rowcount > 0
 
 
 # ===== ASYNC INVENTORY OPERATIONS =====
@@ -653,112 +607,128 @@ async def add_to_collection(user_id: int, character_id: int, banner_id: Optional
     """
     from config import STAR_POWER_PER_RARITY, STAR_POWER_PER_STAR, MAX_STARS, SCALING_PER_STAR
     from data_utils import gacha_database as gacha_db
-    
-    async with aiosqlite.connect(FOTE_DB, timeout=10.0) as db:
-        await db.execute("PRAGMA journal_mode=WAL")
-        
-        # Get current collection
-        async with db.execute(
-            "SELECT gacha_collection FROM players WHERE player_id = ?",
-            (user_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            try:
-                collection_json = row[0] if row and row[0] else "{}"
-                collection = json.loads(collection_json)
-                # Ensure it's a dict, not a list
-                if not isinstance(collection, dict):
-                    collection = {}
-            except (json.JSONDecodeError, TypeError):
-                collection = {}
-        
-        char_id_str = str(character_id)
-        
-        # Get character base stats from gacha.db
-        character = await gacha_db.get_character_by_id(character_id)
-        if not character:
-            return  # Character not found, can't add
-        
-        rarity = character.get('rarity', 1)
-        star_power_gain = STAR_POWER_PER_RARITY.get(rarity, 100)
-        base_scaling = int(float(character.get('scaling_points', 0) or 0))
-        
-        max_power = MAX_STARS * STAR_POWER_PER_STAR
 
-        if char_id_str in collection:
-            # Character exists - increment pulls and star power
-            char_data = collection[char_id_str]
-            old_stars = min(int(char_data.get('stars', 0)), MAX_STARS)
-            char_data['pulls'] += 1
-            char_data['star_power'] = min(
-                char_data['star_power'] + star_power_gain,
-                max_power
-            )
-            new_stars = min(
-                char_data['star_power'] // STAR_POWER_PER_STAR,
-                MAX_STARS
-            )
-            char_data['stars'] = new_stars
-            # Scaling points are base character scaling plus star-based scaling bonus.
-            char_data['scaling_points'] = base_scaling + int(round(new_stars * SCALING_PER_STAR))
-            # Item slot unlock at star level 5
-            if new_stars >= 5:
-                char_data['has_item_slot'] = 1
-            else:
-                char_data['has_item_slot'] = 0
-            # Moveslots: +1 at 15, +1 at 25
-            type_count = char_data.get('type_count', 1)
-            base_moveslots = type_count + 1
-            bonus_moveslots = 0
-            if new_stars >= 15:
-                bonus_moveslots += 1
-            if new_stars >= 25:
-                bonus_moveslots += 1
-            char_data['moveslots'] = base_moveslots + bonus_moveslots
-        else:
-            # New character - initialize with base stats
-            new_stars = min(star_power_gain // STAR_POWER_PER_STAR, MAX_STARS)
-            character_types = await gacha_db.get_character_types(character_id)
-            type_count = len(character_types) if character_types else 1  # Minimum 1 slot
-            ability = await gacha_db.get_character_ability(character_id)
-            if ability and 'effects' in ability and isinstance(ability['effects'], str):
+    # Fetch gacha.db metadata before opening the fote.db write transaction
+    # so no cross-DB awaits happen while holding the write lock.
+    character = await gacha_db.get_character_by_id(character_id)
+    if not character:
+        return  # Character not found, can't add
+
+    character_types = await gacha_db.get_character_types(character_id)
+    ability = await gacha_db.get_character_ability(character_id)
+    if ability and 'effects' in ability and isinstance(ability['effects'], str):
+        try:
+            effects_obj = json.loads(ability['effects'])
+            ability['effects'] = json.dumps(effects_obj, separators=(",", ":"))
+        except Exception:
+            pass
+
+    char_id_str = str(character_id)
+    rarity = character.get('rarity', 1)
+    star_power_gain = STAR_POWER_PER_RARITY.get(rarity, 100)
+    base_scaling = int(float(character.get('scaling_points', 0) or 0))
+    max_power = MAX_STARS * STAR_POWER_PER_STAR
+
+    async with aiosqlite.connect(FOTE_DB, timeout=10.0, isolation_level=None) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+        in_transaction = False
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            in_transaction = True
+
+            # Get current collection inside the write transaction
+            async with db.execute(
+                "SELECT gacha_collection FROM players WHERE player_id = ?",
+                (user_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                if not row:
+                    await db.execute("ROLLBACK")
+                    in_transaction = False
+                    return
                 try:
-                    effects_obj = json.loads(ability['effects'])
-                    ability['effects'] = json.dumps(effects_obj, separators=(",", ":"))
-                except Exception:
+                    collection_json = row[0] if row[0] else "{}"
+                    collection = json.loads(collection_json)
+                    # Ensure it's a dict, not a list
+                    if not isinstance(collection, dict):
+                        collection = {}
+                except (json.JSONDecodeError, TypeError):
+                    collection = {}
+
+            if char_id_str in collection:
+                # Character exists - increment pulls and star power
+                char_data = collection[char_id_str]
+                old_stars = min(int(char_data.get('stars', 0)), MAX_STARS)
+                char_data['pulls'] += 1
+                char_data['star_power'] = min(
+                    char_data['star_power'] + star_power_gain,
+                    max_power
+                )
+                new_stars = min(
+                    char_data['star_power'] // STAR_POWER_PER_STAR,
+                    MAX_STARS
+                )
+                char_data['stars'] = new_stars
+                # Scaling points are base character scaling plus star-based scaling bonus.
+                char_data['scaling_points'] = base_scaling + int(round(new_stars * SCALING_PER_STAR))
+                # Item slot unlock at star level 5
+                if new_stars >= 5:
+                    char_data['has_item_slot'] = 1
+                else:
+                    char_data['has_item_slot'] = 0
+                # Moveslots: +1 at 15, +1 at 25
+                type_count = char_data.get('type_count', 1)
+                base_moveslots = type_count + 1
+                bonus_moveslots = 0
+                if new_stars >= 15:
+                    bonus_moveslots += 1
+                if new_stars >= 25:
+                    bonus_moveslots += 1
+                char_data['moveslots'] = base_moveslots + bonus_moveslots
+            else:
+                # New character - initialize with base stats
+                new_stars = min(star_power_gain // STAR_POWER_PER_STAR, MAX_STARS)
+                type_count = len(character_types) if character_types else 1  # Minimum 1 slot
+                has_item_slot = 1 if new_stars >= 5 else 0
+                bonus_moveslots = 0
+                if new_stars >= 15:
+                    bonus_moveslots += 1
+                if new_stars >= 25:
+                    bonus_moveslots += 1
+                collection[char_id_str] = {
+                    'pulls': 1,
+                    'star_power': min(star_power_gain, max_power),
+                    'stars': new_stars,
+                    'hp': character.get('hp', 100),
+                    'physical': character.get('physical', 10),
+                    'mental': character.get('mental', 10),
+                    'social': character.get('social', 10),
+                    'manipulation': character.get('manipulation', 10),
+                    'adaptability': character.get('adaptability', 10),
+                    'initiative': character.get('initiative', 10),
+                    'scaling_points': base_scaling + int(round(new_stars * SCALING_PER_STAR)),
+                    'moves': [],
+                    'moveslots': type_count + 1 + bonus_moveslots,
+                    'ability': ability,
+                    'held_item': None,
+                    'has_item_slot': has_item_slot,
+                    'type_count': type_count
+                }
+
+            # Update collection
+            await db.execute(
+                "UPDATE players SET gacha_collection = ? WHERE player_id = ?",
+                (json.dumps(collection, indent=2), user_id)
+            )
+            await db.execute("COMMIT")
+            in_transaction = False
+        except Exception:
+            if in_transaction:
+                try:
+                    await db.execute("ROLLBACK")
+                except sqlite3.Error:
                     pass
-            has_item_slot = 1 if new_stars >= 5 else 0
-            bonus_moveslots = 0
-            if new_stars >= 15:
-                bonus_moveslots += 1
-            if new_stars >= 25:
-                bonus_moveslots += 1
-            collection[char_id_str] = {
-                'pulls': 1,
-                'star_power': min(star_power_gain, max_power),
-                'stars': new_stars,
-                'hp': character.get('hp', 100),
-                'physical': character.get('physical', 10),
-                'mental': character.get('mental', 10),
-                'social': character.get('social', 10),
-                'manipulation': character.get('manipulation', 10),
-                'adaptability': character.get('adaptability', 10),
-                'initiative': character.get('initiative', 10),
-                'scaling_points': base_scaling + int(round(new_stars * SCALING_PER_STAR)),
-                'moves': [],
-                'moveslots': type_count + 1 + bonus_moveslots,
-                'ability': ability,
-                'held_item': None,
-                'has_item_slot': has_item_slot,
-                'type_count': type_count
-            }
-        
-        # Update collection
-        await db.execute(
-            "UPDATE players SET gacha_collection = ? WHERE player_id = ?",
-            (json.dumps(collection, indent=2), user_id)
-        )
-        await db.commit()
+            raise
 
 
 async def remove_from_inventory(user_id: int, character_id: int) -> bool:
