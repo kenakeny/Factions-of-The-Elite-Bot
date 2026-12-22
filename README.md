@@ -1,5 +1,7 @@
 # FOTE — Factions of the Elite
 
+[![CI](https://github.com/kenakeny/Factions-of-The-Elite-Bot/actions/workflows/ci.yml/badge.svg)](https://github.com/kenakeny/Factions-of-The-Elite-Bot/actions/workflows/ci.yml)
+
 a discord bot for a faction-based competitive RPG inspired by *Classroom of the Elite*. pick your faction, collect characters, build parties, and battle your way to the top.
 
 ran in production on Fly.io for a live community server — **170+ active users** and **~1,000 commands/day**.
